@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hidro VTT</title>
+  <link rel="stylesheet" href="/shared/player-page.css" />
+  <link rel="stylesheet" href="/shared/map.css" />
+  <link rel="stylesheet" href="/ui/table.css" />
+  <link rel="stylesheet" href="game.css" />
+</head>
+<body class="is-player">
+  <!-- Página de entrada (montada pelo shared/player-page.js com o layout da campanha) -->
+  <div id="landing" class="landing"></div>
+
+  <!-- Mesa do jogador: mesmo visual da mesa do mestre, sem as ferramentas de edição -->
+  <section id="table" hidden>
+    <div class="map" id="map"></div>
+
+    <aside class="tools">
+      <div class="tool-col" id="layers">
+        <button class="cat" data-layer="select" data-tip="Seleção: arraste o seu token"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg></button>
+        <button class="cat" data-layer="move" data-tip="Mover o mapa"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
+        <button class="cat" data-layer="measure" data-tip="Medição"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg></button>
+        <button class="cat" data-layer="ping" data-tip="Marcação"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></button>
+        <button class="cat" data-layer="view" data-tip="Visão"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      </div>
+      <div class="flyout" id="flyout" hidden></div>
+    </aside>
+
+    <!-- ícones soltos à esquerda da barra lateral -->
+    <nav class="sb-rail" id="sb-rail">
+      <button class="rail-btn active" data-tab="chat" data-tip="Chat"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><b class="badge" id="chat-badge" hidden></b></button>
+      <button class="rail-btn toggle" id="sb-toggle" data-tip="Recolher"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    </nav>
+
+    <aside class="sidebar" id="sidebar">
+      <section class="sb-box log-box" data-panel="chat">
+        <ol class="log" id="log"></ol>
+      </section>
+    <section class="sb-box composer" data-panel="chat" data-mode="public">
+      <div class="modes" id="modes" role="tablist">
+        <button class="mode active" data-mode="public" data-tip="Todos veem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Público</button>
+        <button class="mode" data-mode="private" data-tip="Só você e um jogador veem"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Privado</button>
+        <button class="mode" data-mode="gm" data-tip="Só o mestre vê"><svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>Mestre</button>
+        <i class="mode-ink" id="mode-ink"></i>
+      </div>
+      <label class="to-row" id="to-row" hidden><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Para</span><select id="to"></select></label>
+      <div class="field" id="field">
+        <div class="attach" id="attach" hidden>
+          <img id="attach-img" alt="" />
+          <span class="attach-info"><b>Imagem</b><small id="attach-size"></small></span>
+          <button class="attach-x" id="attach-x" data-tip="Remover imagem"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <textarea id="say" rows="1" placeholder="Mensagem para todos ou /r 2d6+3"></textarea>
+        <div class="toolbar">
+          <button class="tb" data-wrap="**" data-tip="Negrito (Ctrl+B)"><b>B</b></button>
+          <button class="tb" data-wrap="*" data-tip="Itálico (Ctrl+I)"><i class="it">I</i></button>
+          <button class="tb" data-wrap="~~" data-tip="Riscado"><s>S</s></button>
+          <button class="tb" data-wrap="`" data-tip="Código"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></button>
+          <button class="tb" data-wrap="||" data-tip="Spoiler (escondido até clicar)"><svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
+          <span class="tb-sep"></span>
+          <button class="tb" id="img-btn" data-tip="Imagem · também dá para colar (Ctrl+V) ou arrastar"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button>
+          <button class="tb" id="roll-btn" data-tip="Rolagem: começa com /r"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 2v6M3 7l9 1 9-1M12 8l-5 9h10z"/></svg></button>
+          <span class="tb-gap"></span>
+          <button class="send" id="send" data-tip="Enviar (Enter) · Shift+Enter quebra linha"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/></svg></button>
+        </div>
+        <div class="drop-hint">Solte a imagem aqui</div>
+      </div>
+      <input type="file" id="img-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+    </section>
+
+    </aside>
+
+    <!-- Jogadores (inferior esquerdo) -->
+    <div class="bottom-left">
+      <section class="players" id="players-box">
+        <button class="pl-head" id="pl-toggle"><span>Jogadores</span><b id="players-count"></b><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+        <ul id="players"></ul>
+        <footer class="perf"><span id="ms">— ms</span><span id="fps">— fps</span></footer>
+      </section>
+    </div>
+
+  <!-- ===== Atalhos (embaixo): quadrados soltos + lixeira ===== -->
+  <section class="hotbar" id="hotbar" aria-label="Atalhos">
+    <div class="slots" id="slots"></div>
+    <button class="trash" id="trash" data-tip="Excluir atalhos: arraste um atalho até aqui, ou clique e depois escolha os atalhos"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
+  </section>
+
+  <!-- Editar atalho -->
+  <div class="pop" id="hk-pop" hidden>
+    <h4>Atalho <kbd id="hk-num"></kbd></h4>
+    <label class="fld">Nome<input id="hk-name" maxlength="30" placeholder="Ex.: Ataque com espada" /></label>
+    <label class="fld">Comando<input id="hk-cmd" maxlength="300" placeholder="Mensagem ou /r 1d20+5" /></label>
+    <div class="pop-actions">
+      <button class="btn" id="hk-cancel">Cancelar</button>
+      <button class="btn primary" id="hk-save">Salvar</button>
+    </div>
+  </div>
+
+  </section>
+
+  <!-- Janelinha de personagem e cor (aparece na primeira entrada; reabre pelo Esc) -->
+  <div class="setup" id="setup" hidden>
+    <div class="setup-box framed" role="dialog" aria-labelledby="setup-title">
+      <header class="setup-head">
+        <div class="orn"><i></i></div>
+        <h2 id="setup-title">Prepare-se para a mesa</h2>
+        <p id="setup-sub"></p>
+      </header>
+      <div class="setup-cols">
+        <section class="setup-card framed">
+          <h3 class="p-label"><span>Personagem</span></h3>
+          <div class="char-list" id="char-list"></div>
+        </section>
+        <section class="setup-card framed">
+          <h3 class="p-label"><span>Sua cor</span></h3>
+          <div class="color-grid" id="color-grid"></div>
+          <label class="color-custom"><input type="color" id="color-custom" /><span>Outra cor</span></label>
+          <div class="preview">
+            <small>Como os outros vão te ver</small>
+            <div class="preview-row" id="preview-row"></div>
+          </div>
+        </section>
+      </div>
+      <p class="setup-error" id="setup-error" hidden></p>
+      <footer class="setup-foot">
+        <button class="setup-cancel" id="setup-cancel" hidden>Cancelar</button>
+        <button class="setup-ok" id="setup-ok"><span class="gem"></span>Confirmar</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Menu do Esc -->
+  <div class="esc-menu" id="esc-menu" hidden>
+    <div class="esc-box" role="dialog" aria-label="Menu">
+      <div class="esc-logo"><img src="/assets/base/main-menu-logo.png" alt="Hidro Virtual Tabletop" draggable="false" /></div>
+      <div class="orn" aria-hidden="true"><i></i></div>
+      <nav class="esc-items">
+        <button class="esc-item" id="esc-setup"><span class="gem"></span>Personagem e cor</button>
+      </nav>
+      <div class="orn small" aria-hidden="true"><i></i></div>
+      <button class="esc-item quit" id="esc-exit">Sair</button>
+      <p class="esc-hint"><kbd>Esc</kbd> volta para a mesa</p>
+    </div>
+  </div>
+
+  <div class="lightbox" id="lightbox" hidden><img alt="" /></div>
+  <div class="tip" id="tip" hidden></div>
+  <div class="notes" id="notes"></div>
+
+  <script src="/shared/player-page.js"></script>
+  <script src="/shared/map.js"></script>
+  <script src="/shared/dice.js"></script>
+  <script src="/shared/chatfmt.js"></script>
+  <script src="/shared/chatui.js"></script>
+  <script src="/shared/hotbar.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

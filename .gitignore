@@ -1,0 +1,7 @@
+node_modules/
+dist/
+bd/worlds/*
+!bd/worlds/.gitkeep
+*.log
+.DS_Store
+Thumbs.db

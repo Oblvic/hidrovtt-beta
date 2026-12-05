@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: hidro-asset:; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:* ws://localhost:*" />
+  <title>Mesa do Mestre · Hidro Virtual Tabletop</title>
+  <link rel="stylesheet" href="../shared/map.css" />
+  <link rel="stylesheet" href="table.css" />
+</head>
+<body>
+  <!-- Mapa ocupa a tela toda; o resto flutua por cima -->
+  <div class="map" id="map"></div>
+
+  <!-- ===== Ferramentas (esquerda): ícones redondos soltos; a barra só aparece ao abrir as subferramentas ===== -->
+  <aside class="tools">
+    <div class="tool-col" id="layers">
+      <button class="cat" data-layer="select" data-tip="Seleção"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg></button>
+      <button class="cat" data-layer="measure" data-tip="Medição"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg></button>
+      <button class="cat" data-layer="ping" data-tip="Marcação"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></button>
+      <button class="cat" data-layer="view" data-tip="Visão"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </div>
+    <div class="flyout" id="flyout" hidden></div>
+  </aside>
+
+  <!-- ===== Guias de cena (topo, só o mestre) ===== -->
+  <nav class="scenebar" id="scenebar">
+    <div class="tabs" id="tabs"></div>
+    <button class="tab-add" id="scene-add" data-tip="Nova cena"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Nova cena</span></button>
+  </nav>
+
+  <!-- menu de contexto das guias -->
+  <div class="ctxmenu" id="ctx" hidden>
+    <button data-cmd="activate"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Mostrar aos jogadores</button>
+    <button data-cmd="rename"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Renomear</button>
+    <button data-cmd="config"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Configurar</button>
+    <button data-cmd="dup"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Duplicar</button>
+    <div class="sep"></div>
+    <button data-cmd="delete" class="danger"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Excluir</button>
+  </div>
+
+  <!-- ===== Barra lateral (direita, retrátil) ===== -->
+  <!-- ícones soltos à esquerda da barra -->
+  <nav class="sb-rail" id="sb-rail">
+    <button class="rail-btn active" data-tab="chat" data-tip="Chat"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><b class="badge" id="chat-badge" hidden></b></button>
+    <button class="rail-btn" data-tab="maptools" data-tip="Ferramentas de mapa"><svg viewBox="0 0 24 24"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
+    <button class="rail-btn toggle" id="sb-toggle" data-tip="Recolher"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+  </nav>
+
+  <aside class="sidebar" id="sidebar">
+    <!-- Chat: mensagens (caixa grande) + caixa de escrever separada -->
+    <section class="sb-box log-box" data-panel="chat">
+      <ol class="log" id="log"></ol>
+    </section>
+    <section class="sb-box composer" data-panel="chat" data-mode="public">
+      <div class="modes" id="modes" role="tablist">
+        <button class="mode active" data-mode="public" data-tip="Todos veem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Público</button>
+        <button class="mode" data-mode="private" data-tip="Só você e um jogador veem"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Privado</button>
+        <button class="mode" data-mode="gm" data-tip="Só o mestre vê"><svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>Mestre</button>
+        <i class="mode-ink" id="mode-ink"></i>
+      </div>
+      <label class="to-row" id="to-row" hidden><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Para</span><select id="to"></select></label>
+      <div class="field" id="field">
+        <div class="attach" id="attach" hidden>
+          <img id="attach-img" alt="" />
+          <span class="attach-info"><b>Imagem</b><small id="attach-size"></small></span>
+          <button class="attach-x" id="attach-x" data-tip="Remover imagem"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <textarea id="say" rows="1" placeholder="Mensagem para todos ou /r 2d6+3"></textarea>
+        <div class="toolbar">
+          <button class="tb" data-wrap="**" data-tip="Negrito (Ctrl+B)"><b>B</b></button>
+          <button class="tb" data-wrap="*" data-tip="Itálico (Ctrl+I)"><i class="it">I</i></button>
+          <button class="tb" data-wrap="~~" data-tip="Riscado"><s>S</s></button>
+          <button class="tb" data-wrap="`" data-tip="Código"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></button>
+          <button class="tb" data-wrap="||" data-tip="Spoiler (escondido até clicar)"><svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
+          <span class="tb-sep"></span>
+          <button class="tb" id="img-btn" data-tip="Imagem · também dá para colar (Ctrl+V) ou arrastar"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button>
+          <button class="tb" id="roll-btn" data-tip="Rolagem: começa com /r"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 2v6M3 7l9 1 9-1M12 8l-5 9h10z"/></svg></button>
+          <span class="tb-gap"></span>
+          <button class="send" id="send" data-tip="Enviar (Enter) · Shift+Enter quebra linha"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/></svg></button>
+        </div>
+        <div class="drop-hint">Solte a imagem aqui</div>
+      </div>
+      <input type="file" id="img-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+    </section>
+
+    <!-- Ferramentas de mapa -->
+    <section class="sb-box sb-panel mt" data-panel="maptools" hidden>
+      <header class="mt-head"><h2>Ferramentas de mapa</h2></header>
+      <nav class="mt-tabs" id="mt-tabs">
+        <button class="mt-tab active" data-sec="scenes"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg><span>Cenas</span></button>
+        <button class="mt-tab" data-sec="assets"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg><span>Ativos</span></button>
+        <button class="mt-tab" data-sec="build"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg><span>Criar mapa</span></button>
+        <button class="mt-tab" data-sec="light"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><span>Luz e fog</span></button>
+        <button class="mt-tab" data-sec="walls"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M3 15h18M9 4v5M15 9v6M9 15v5"/></svg><span>Paredes</span></button>
+      </nav>
+
+      <!-- ===== Cenas ===== -->
+      <div class="mt-sec" data-sec="scenes">
+        <div class="mt-row-head"><h3>Cenas</h3><button class="mini" id="scene-add2">+ Nova</button></div>
+        <ul class="scene-list" id="scene-list"></ul>
+        <p class="sl-empty" id="sl-empty" hidden>Nenhuma cena criada.</p>
+
+        <div class="cfg" id="cfg">
+          <div class="cur">
+            <div class="cur-name"><span class="sw" id="cur-sw"></span><b id="cfg-name"></b></div>
+            <div class="cur-actions">
+              <button class="chip" id="sc-start" data-tip="A cena que abre quando a mesa começa (e que os jogadores veem ao entrar)"><svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg><span>Cena inicial</span></button>
+              <button class="chip" id="sc-activate"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Mostrar aos jogadores</span></button>
+              <button class="chip icon" id="sc-dup" data-tip="Duplicar cena"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>
+              <button class="chip icon danger" id="sc-del" data-tip="Excluir cena"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+            </div>
+          </div>
+
+          <details class="grp" open>
+            <summary>Geral</summary>
+            <label class="fld">Nome<input type="text" id="sc-name" maxlength="40" /></label>
+            <div class="fld-row"><span>Cor de fundo</span><input type="color" class="dot" id="sc-bg" /></div>
+          </details>
+
+          <details class="grp" id="grp-size">
+            <summary>Tamanho do mapa</summary>
+            <div class="grid2">
+              <label class="fld">Colunas<input type="number" id="sc-cols" min="5" max="200" /></label>
+              <label class="fld">Linhas<input type="number" id="sc-rows" min="5" max="200" /></label>
+            </div>
+            <p class="hint" id="size-px"></p>
+            <button class="btn wide" id="sc-fitbase" data-tip="Usa o tamanho da imagem do mapa base para definir colunas e linhas">Ajustar ao mapa base</button>
+          </details>
+
+          <details class="grp" id="grp-grid">
+            <summary>Grade <small>visível enquanto edita</small></summary>
+            <div class="fld-row"><span>Mostrar para todos</span><label class="switch"><input type="checkbox" id="sc-grid" /><i></i></label></div>
+            <label class="fld">Tamanho do quadrado <span class="val" id="v-cell"></span><div class="pair"><input type="range" id="sc-cell-r" min="20" max="300" /><input type="number" id="sc-cell" min="20" max="300" /></div></label>
+            <div class="grid2">
+              <label class="fld">Deslocar X <span class="val" id="v-offx"></span><input type="range" id="sc-offx" min="0" max="69" /></label>
+              <label class="fld">Deslocar Y <span class="val" id="v-offy"></span><input type="range" id="sc-offy" min="0" max="69" /></label>
+            </div>
+            <div class="fld-row"><span>Cor</span><input type="color" class="dot" id="sc-gridcolor" /><span>Opacidade</span><input type="range" id="sc-gridop" min="0" max="1" step="0.05" /></div>
+            <div class="grid2">
+              <label class="fld">Cada quadrado vale<input type="number" id="sc-dist" min="0.01" step="0.5" /></label>
+              <label class="fld">Unidade<input type="text" id="sc-unit" maxlength="8" placeholder="m" /></label>
+            </div>
+          </details>
+
+          <details class="grp" id="grp-tokens" open>
+            <summary>Tokens <small id="tokens-count"></small></summary>
+            <p class="hint">Cada jogador arrasta o próprio token; você move todos. <kbd>Shift</kbd> solta fora da grade.</p>
+            <ul class="tok-list" id="tok-list"></ul>
+            <div class="tok-add">
+              <select id="tok-who"></select>
+              <input type="text" id="tok-name" maxlength="30" placeholder="Nome do NPC" hidden />
+              <button class="btn primary" id="tok-place">Colocar</button>
+            </div>
+          </details>
+
+          <details class="grp" id="grp-layers" open>
+            <summary>Camadas <small id="layers-count"></small></summary>
+            <p class="hint">Clique numa imagem no mapa para selecionar. Arraste para mover, use as alças para ampliar/diminuir e a bolinha de cima para girar. <kbd>Shift</kbd> encaixa na grade.</p>
+            <ol class="layer-list" id="layer-list"></ol>
+            <button class="btn wide" id="layer-add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Adicionar imagem</button>
+
+            <div class="layer-props" id="layer-props" hidden>
+              <h4><span id="lp-name"></span></h4>
+              <div class="grid2">
+                <label class="fld">X<input type="number" id="lp-x" /></label>
+                <label class="fld">Y<input type="number" id="lp-y" /></label>
+                <label class="fld">Largura<input type="number" id="lp-w" min="8" /></label>
+                <label class="fld">Altura<input type="number" id="lp-h" min="8" /></label>
+              </div>
+              <label class="check"><input type="checkbox" id="lp-ratio" checked /> Manter proporção</label>
+              <label class="fld">Escala <span class="val" id="v-scale"></span><input type="range" id="lp-scale" min="5" max="400" /></label>
+              <label class="fld">Rotação <span class="val" id="v-rot"></span><input type="range" id="lp-rot" min="-180" max="180" /></label>
+              <label class="fld">Opacidade <span class="val" id="v-op"></span><input type="range" id="lp-op" min="0" max="1" step="0.05" /></label>
+              <div class="btn-grid">
+                <button class="btn" id="lp-natural" data-tip="Volta ao tamanho original da imagem">Original</button>
+                <button class="btn" id="lp-fill" data-tip="Estica para cobrir a cena inteira">Preencher</button>
+                <button class="btn" id="lp-center" data-tip="Coloca no centro da cena">Centralizar</button>
+                <button class="btn" id="lp-flip" data-tip="Espelhar na horizontal">Espelhar</button>
+                <button class="btn" id="lp-rot90" data-tip="Girar 90°">Girar 90°</button>
+                <button class="btn" id="lp-dup" data-tip="Duplicar camada">Duplicar</button>
+              </div>
+
+              <div class="trig" id="trig">
+                <h5><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="M9 12l2 2 4-4"/></svg>Gatilho de área</h5>
+                <p class="hint" id="trig-none">Desenhe uma área no mapa: cada jogador só vê esta camada quando o token dele estiver dentro da área, mesmo que a imagem ocupe o mapa inteiro (ex.: interior de uma casa, sala secreta, segundo andar).</p>
+                <div id="trig-on" hidden>
+                  <div class="fld-row"><span>Gatilho ligado</span><label class="switch"><input type="checkbox" id="tr-active" /><i></i></label></div>
+                  <p class="hint" id="trig-who"></p>
+                  <label class="check"><input type="checkbox" id="tr-clip" /> Recortar a imagem na área</label>
+                  <div class="btn-grid two">
+                    <button class="btn" id="tr-goto">Ver no mapa</button>
+                    <button class="btn danger" id="tr-del">Remover gatilho</button>
+                  </div>
+                </div>
+                <button class="btn wide" id="tr-draw"><svg viewBox="0 0 24 24"><path d="M3 3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 9v0"/></svg><span>Desenhar área no mapa</span></button>
+              </div>
+              <button class="btn wide danger" id="lp-del">Excluir camada</button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- ===== Ativos ===== -->
+      <div class="mt-sec" data-sec="assets" hidden>
+        <div class="mt-row-head"><h3>Ativos da campanha</h3><button class="mini" id="asset-up">+ Enviar</button></div>
+        <p class="hint">Imagens guardadas na pasta da campanha (mapas, sobreposições, ilustrações). Arraste arquivos para cá.</p>
+        <input type="search" class="search" id="asset-q" placeholder="Procurar…" />
+        <div class="asset-grid" id="asset-grid"></div>
+        <p class="sl-empty" id="asset-empty" hidden>Nenhuma imagem ainda. Envie um mapa para começar.</p>
+        <input type="file" id="asset-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
+      </div>
+
+      <!-- ===== Criar mapa (manutenção) ===== -->
+      <div class="mt-sec" data-sec="build" hidden>
+        <div class="soon">
+          <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>
+          <h3>Criar mapa</h3>
+          <span class="badge-soon">Em manutenção</span>
+          <p>O editor para montar mapas do zero (pisos, objetos e decoração por pincel) está sendo construído.</p>
+        </div>
+      </div>
+
+      <!-- ===== Iluminação & Fog of War ===== -->
+      <div class="mt-sec" data-sec="light" hidden>
+        <div class="soon">
+          <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg>
+          <h3>Iluminação e Fog of War</h3>
+          <span class="badge-soon">Próxima etapa</span>
+          <p>Escuridão da cena, fontes de luz e névoa de guerra que o mestre revela aos poucos.</p>
+        </div>
+      </div>
+
+      <!-- ===== Paredes ===== -->
+      <div class="mt-sec" data-sec="walls" hidden>
+        <div class="soon">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M3 15h18M9 4v5M15 9v6M9 15v5"/></svg>
+          <h3>Paredes</h3>
+          <span class="badge-soon">Próxima etapa</span>
+          <p>Paredes, portas e janelas que bloqueiam visão e luz.</p>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <!-- Escolher imagem para a camada -->
+  <div class="pop asset-pop" id="asset-pop" hidden>
+    <h4>Adicionar imagem à cena</h4>
+    <div class="asset-grid small" id="asset-pick"></div>
+    <div class="pop-actions"><button class="btn" id="asset-pop-up">Enviar nova…</button><button class="btn" id="asset-pop-close">Fechar</button></div>
+  </div>
+  <div class="edit-banner" id="edit-banner" hidden><b id="edit-banner-text">Editando a cena</b><span>Esc sai</span></div>
+
+  <!-- Sem cenas -->
+  <div class="empty-scene" id="empty-scene" hidden>
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg>
+    <h3>Nenhuma cena ainda</h3>
+    <p>Crie a primeira cena para montar o mapa da sessão.</p>
+    <button class="btn primary" id="scene-first">+ Criar cena</button>
+  </div>
+
+  <!-- ===== Jogadores (inferior esquerdo) + botão de energia ===== -->
+  <div class="bottom-left">
+    <section class="players" id="players-box">
+      <button class="pl-head" id="pl-toggle"><span>Jogadores</span><b id="players-count"></b><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+      <ul id="players"></ul>
+      <footer class="perf"><span id="ms">— ms</span><span id="fps">— fps</span></footer>
+    </section>
+    <button class="power" id="power" data-tip="Abrir para jogadores"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></button>
+  </div>
+
+  <!-- Janela do botão de energia -->
+  <div class="pop power-pop" id="power-pop" hidden>
+    <div id="pw-off">
+      <h4><i class="dotst"></i>Mesa fechada</h4>
+      <p class="muted">Só você vê. Ao abrir, os jogadores entram pelo navegador usando o seu IP do Radmin VPN, Hamachi ou rede local.</p>
+      <div class="grid2">
+        <label class="fld">Porta<input type="number" id="h-port" min="1024" max="65535" /></label>
+        <label class="fld">Senha<input type="password" id="h-pass" placeholder="opcional" /></label>
+      </div>
+      <p class="err" id="h-error" hidden></p>
+      <button class="btn primary wide" id="h-start">Abrir para jogadores</button>
+    </div>
+    <div id="pw-other" hidden>
+      <h4><i class="dotst warn"></i>Outra mesa aberta</h4>
+      <p class="muted">A mesa de <b id="other-name"></b> está aberta para jogadores. Feche ela para abrir esta.</p>
+      <button class="btn wide" id="h-stop-other">Fechar a outra mesa</button>
+    </div>
+    <div id="pw-on" hidden>
+      <h4><i class="dotst on"></i>Mesa aberta <span class="muted-inline" id="pw-count"></span></h4>
+      <p class="muted">Mande um destes endereços para os jogadores:</p>
+      <ul class="addr" id="h-addr"></ul>
+      <button class="btn danger wide" id="h-stop">Fechar para jogadores</button>
+    </div>
+  </div>
+
+  <!-- ===== Atalhos (embaixo): quadrados soltos + lixeira ===== -->
+  <section class="hotbar" id="hotbar" aria-label="Atalhos">
+    <div class="slots" id="slots"></div>
+    <button class="trash" id="trash" data-tip="Excluir atalhos: arraste um atalho até aqui, ou clique e depois escolha os atalhos"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
+  </section>
+
+  <!-- Editar atalho -->
+  <div class="pop" id="hk-pop" hidden>
+    <h4>Atalho <kbd id="hk-num"></kbd></h4>
+    <label class="fld">Nome<input id="hk-name" maxlength="30" placeholder="Ex.: Ataque com espada" /></label>
+    <label class="fld">Comando<input id="hk-cmd" maxlength="300" placeholder="Mensagem ou /r 1d20+5" /></label>
+    <div class="pop-actions">
+      <button class="btn" id="hk-cancel">Cancelar</button>
+      <button class="btn primary" id="hk-save">Salvar</button>
+    </div>
+  </div>
+
+  <!-- Menu do Esc (mesmos adornos do menu inicial) -->
+  <div class="esc-menu" id="esc-menu" hidden>
+    <div class="esc-box" role="dialog" aria-label="Menu">
+      <div class="esc-logo"><img src="../../assets/base/main-menu-logo.png" alt="Hidro Virtual Tabletop" draggable="false" /></div>
+      <div class="orn" aria-hidden="true"><i></i></div>
+      <nav class="esc-items">
+        <button class="esc-item" id="esc-settings"><span class="gem"></span>Configurações</button>
+      </nav>
+      <div class="orn small" aria-hidden="true"><i></i></div>
+      <button class="esc-item quit" id="esc-exit">Sair</button>
+      <p class="esc-hint"><kbd>Esc</kbd> volta para a mesa</p>
+    </div>
+  </div>
+
+  <div class="lightbox" id="lightbox" hidden><img alt="" /></div>
+  <div class="tip" id="tip" hidden></div>
+  <div class="notes" id="notes"></div>
+
+  <script src="../../node_modules/socket.io/client-dist/socket.io.min.js"></script>
+  <script src="../shared/dice.js"></script>
+  <script src="../shared/chatfmt.js"></script>
+  <script src="../shared/chatui.js"></script>
+  <script src="../shared/hotbar.js"></script>
+  <script src="../shared/map.js"></script>
+  <script src="table.js"></script>
+  <script src="maptools.js"></script>
+</body>
+</html>

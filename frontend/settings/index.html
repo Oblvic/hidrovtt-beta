@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+  <title>Configurações · Hidro Virtual Tabletop</title>
+  <link rel="stylesheet" href="../create/create.css" />
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+
+  <div class="shell">
+    <aside class="side">
+      <img class="logo" src="../../assets/base/main-menu-logo.png" alt="Hidro Virtual Tabletop" draggable="false" />
+      <div class="side-title">Configurações</div>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="geral"><span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><span><b>Interface</b><small>Escala, tela cheia, início</small></span></button>
+        <button class="tab" data-tab="mesa"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span><span><b>Mesa e rede</b><small>Porta, senha, seus IPs</small></span></button>
+        <button class="tab" data-tab="pastas"><span class="ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span><b>Pastas</b><small>Onde as campanhas ficam</small></span></button>
+        <button class="tab" data-tab="sobre"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></span><span><b>Sobre</b><small>Versão e atalhos</small></span></button>
+      </nav>
+      <button class="link-back" id="back">← Voltar ao menu</button>
+    </aside>
+
+    <main class="main">
+      <!-- Interface -->
+      <section class="page" data-page="geral">
+        <header class="page-head"><h1>Interface</h1><p>Como o app aparece no seu PC. Não muda nada para os jogadores.</p></header>
+        <div class="stack">
+          <div class="card setting">
+            <div class="s-text"><b>Escala da interface</b><small>Aumenta ou diminui tudo no app. Útil em monitores muito grandes ou notebooks.</small></div>
+            <div class="s-control scale">
+              <button class="step" data-step="-0.1" aria-label="Diminuir">−</button>
+              <input type="range" id="ui-scale" min="0.8" max="1.5" step="0.05" />
+              <button class="step" data-step="0.1" aria-label="Aumentar">+</button>
+              <output id="ui-scale-out"></output>
+              <button class="link" id="ui-scale-reset">Padrão</button>
+            </div>
+          </div>
+          <div class="card setting">
+            <div class="s-text"><b>Tela cheia</b><small>Também dá para ligar e desligar com <kbd>F11</kbd>.</small></div>
+            <label class="toggle"><input type="checkbox" id="fullscreen" /><span></span></label>
+          </div>
+          <div class="card setting">
+            <div class="s-text"><b>Ao abrir o app</b><small>Qual tela aparece primeiro.</small></div>
+            <div class="seg" id="start-page">
+              <button data-v="menu">Menu inicial</button>
+              <button data-v="campaigns">Minhas Campanhas</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mesa e rede -->
+      <section class="page" data-page="mesa" hidden>
+        <header class="page-head"><h1>Mesa e rede</h1><p>Valores que já vêm preenchidos quando você inicia uma campanha.</p></header>
+        <div class="stack">
+          <div class="card setting">
+            <div class="s-text"><b>Porta padrão</b><small>Os jogadores usam essa porta no endereço (ex.: 26.14.200.3:<span id="port-echo">30000</span>).</small></div>
+            <input type="number" id="port" min="1024" max="65535" class="short" />
+          </div>
+          <div class="card setting">
+            <div class="s-text"><b>Senha padrão da mesa</b><small>Deixe vazio para não pedir senha. Dá para trocar na hora de iniciar.</small></div>
+            <div class="pass">
+              <input type="password" id="password" placeholder="sem senha" autocomplete="off" />
+              <button class="link" id="pass-show">Mostrar</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><b>Seus endereços</b><button class="link" id="addr-refresh">Atualizar</button></div>
+            <p class="small">É o que você manda para os jogadores, com a porta no final. Se o Radmin VPN ou o Hamachi não aparecer, confira se ele está ligado.</p>
+            <ul class="addr" id="addr"></ul>
+            <p class="small tip">Na primeira vez que iniciar uma mesa, o Windows pode perguntar se libera o acesso à rede: marque <b>Redes privadas</b> e permita.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pastas -->
+      <section class="page" data-page="pastas" hidden>
+        <header class="page-head"><h1>Pastas</h1><p>Cada campanha é uma pasta com os dados, as imagens e a fonte dela.</p></header>
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><b>Campanhas</b><span class="badge" id="dir-custom" hidden>pasta personalizada</span></div>
+            <code class="path" id="dir"></code>
+            <div class="row-btns">
+              <button class="btn small" id="dir-open">Abrir pasta</button>
+              <button class="btn small" id="dir-change">Trocar pasta…</button>
+              <button class="btn small" id="dir-reset" hidden>Usar a padrão</button>
+            </div>
+            <p class="small">Ao trocar de pasta, as campanhas que já existem continuam na pasta antiga. Para levá-las junto, copie as pastas delas para a nova.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><b>Lixeira</b></div>
+            <code class="path" id="trash"></code>
+            <div class="row-btns"><button class="btn small" id="trash-open">Abrir lixeira</button></div>
+            <p class="small">Campanhas excluídas vêm para cá. Para recuperar uma, mova a pasta dela de volta para a pasta de campanhas (sem a data no fim do nome).</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sobre -->
+      <section class="page" data-page="sobre" hidden>
+        <header class="page-head"><h1>Sobre</h1><p>Hidro Virtual Tabletop</p></header>
+        <div class="stack">
+          <div class="card about">
+            <img src="../../assets/base/title.png" alt="Hidro Virtual Tabletop" />
+            <dl>
+              <dt>Versão</dt><dd id="v-app">—</dd>
+              <dt>Electron</dt><dd id="v-electron">—</dd>
+              <dt>Node.js</dt><dd id="v-node">—</dd>
+              <dt>Configurações</dt><dd><code id="v-config">—</code></dd>
+            </dl>
+          </div>
+          <div class="card">
+            <div class="card-head"><b>Atalhos</b></div>
+            <ul class="keys">
+              <li><kbd>F11</kbd> Tela cheia</li>
+              <li><kbd>Esc</kbd> Fecha janelas e painéis</li>
+              <li><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> Navegam no menu inicial</li>
+              <li><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> Movem o componente selecionado na prévia (<kbd>Shift</kbd> = passo maior)</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <span class="saved" id="saved" hidden>✓ Salvo</span>
+        <p class="error" id="error" hidden></p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

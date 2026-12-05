@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+  <title>Minhas Campanhas · Hidro Virtual Tabletop</title>
+  <link rel="stylesheet" href="../shared/player-page.css" />
+  <link rel="stylesheet" href="../create/create.css" />
+  <link rel="stylesheet" href="campaigns.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+
+  <div class="page-wrap">
+    <!-- Cabeçalho -->
+    <header class="top">
+      <img class="top-logo" src="../../assets/base/main-menu-logo.png" alt="Hidro Virtual Tabletop" draggable="false" />
+      <div class="top-title">
+        <h1>Minhas Campanhas</h1>
+        <p id="count"></p>
+      </div>
+      <div class="top-actions">
+        <button class="btn" id="back">← Menu</button>
+        <button class="btn" id="folder">Abrir pasta</button>
+        <a class="btn gold" href="../create/index.html">+ Nova campanha</a>
+      </div>
+    </header>
+
+    <!-- Mesa em andamento -->
+    <section class="live" id="live" hidden>
+      <span class="live-dot"></span>
+      <div class="live-text"><b>Mesa aberta:</b> <span id="live-name"></span> · porta <span id="live-port"></span> · <span id="live-players"></span></div>
+      <button class="btn small" id="live-invite">Endereços</button>
+      <button class="btn small" id="live-stop">Encerrar mesa</button>
+      <button class="btn small gold" id="live-open">Abrir mesa</button>
+    </section>
+
+    <!-- Galeria -->
+    <main class="gallery" id="gallery"></main>
+  </div>
+
+  <!-- Detalhes da campanha (por cima da galeria) -->
+  <div class="modal detail-modal" id="m-detail" hidden>
+    <div class="detail-box">
+      <button class="x" data-close aria-label="Fechar">✕</button>
+      <header class="detail-head">
+        <h2 id="d-name"></h2>
+        <div class="meta"><span class="chip" id="d-system"></span><span id="d-dates"></span></div>
+      </header>
+      <div class="detail-grid">
+        <div>
+          <div class="label">Página do jogador</div>
+          <div class="shot" id="shot"></div>
+        </div>
+        <div class="about">
+          <div class="label">Sobre</div>
+          <div class="about-body" id="d-about"></div>
+          <div class="facts">
+            <div><span>Personagens</span><b id="d-chars"></b></div>
+            <div><span>Pasta</span><b id="d-folder" class="path"></b></div>
+          </div>
+        </div>
+      </div>
+      <footer class="detail-foot">
+        <button class="btn danger-link" id="d-del">Excluir</button>
+        <p class="error" id="d-error" hidden></p>
+        <button class="btn" id="d-edit">Editar</button>
+        <button class="btn gold" id="d-start">Iniciar campanha</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Janela: endereços -->
+  <div class="modal" id="m-invite" hidden>
+    <div class="modal-box">
+      <h2>Convidar jogadores</h2>
+      <p class="hint">Mande um destes endereços para os jogadores abrirem no navegador:</p>
+      <ul class="addr" id="mi-list"></ul>
+      <div class="modal-actions"><button class="btn" data-close>Fechar</button></div>
+    </div>
+  </div>
+
+  <!-- Janela: excluir -->
+  <div class="modal" id="m-del" hidden>
+    <div class="modal-box">
+      <h2>Excluir <span id="md-name"></span>?</h2>
+      <p class="hint">A pasta da campanha vai para <code>Documentos\Hidro VTT\Lixeira</code>. Dá para recuperar de lá enquanto ela não for apagada.</p>
+      <p class="error" id="md-error" hidden></p>
+      <div class="modal-actions">
+        <button class="btn" data-close>Cancelar</button>
+        <button class="btn danger" id="md-go">Excluir campanha</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="../shared/player-page.js"></script>
+  <script src="campaigns.js"></script>
+</body>
+</html>

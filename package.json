@@ -1,0 +1,18 @@
+{
+  "name": "hidro-vtt",
+  "productName": "Hidro Virtual Tabletop",
+  "version": "0.8.1",
+  "description": "Virtual tabletop de RPG: app de PC que hospeda a mesa em localhost para os jogadores entrarem pelo navegador.",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron .",
+    "server": "node backend/standalone.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}

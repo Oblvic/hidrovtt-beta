@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+  <title>Hidro Virtual Tabletop</title>
+  <link rel="stylesheet" href="menu.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+
+  <div class="layout">
+    <!-- Esquerda: logo + opções -->
+    <aside class="side">
+      <div class="logo-wrap">
+        <img class="logo" src="../../assets/base/main-menu-logo.png" alt="Hidro Virtual Tabletop" draggable="false" />
+      </div>
+      <div class="orn" aria-hidden="true"><i></i></div>
+
+      <nav class="items" aria-label="Menu principal">
+        <button class="item" id="btn-create"><span class="gem"></span>Criar Campanha</button>
+        <button class="item" id="btn-campaigns"><span class="gem"></span>Minhas Campanhas</button>
+        <button class="item" id="btn-settings"><span class="gem"></span>Configurações</button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="orn small" aria-hidden="true"><i></i></div>
+        <button class="item quit" id="btn-quit">Sair</button>
+        <div class="version" id="version"></div>
+      </div>
+    </aside>
+
+    <!-- Direita: informações -->
+    <main class="info">
+      <header class="greet">
+        <h1 id="greet"></h1>
+        <p id="today"></p>
+      </header>
+
+      <section class="panel framed last">
+        <h2 class="p-label"><span>Última campanha acessada</span></h2>
+        <div class="last-body" id="last-body"></div>
+      </section>
+
+      <div class="info-row">
+        <section class="panel framed">
+          <h2 class="p-label"><span>Recentes</span></h2>
+          <ul class="recent" id="recent"></ul>
+        </section>
+        <section class="panel framed">
+          <h2 class="p-label"><span>Atualizações do sistema</span></h2>
+          <div class="updates" id="updates"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/changelog.js"></script>
+  <script src="menu.js"></script>
+</body>
+</html>

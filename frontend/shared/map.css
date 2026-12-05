@@ -1,0 +1,81 @@
+/* Mapa da cena (shared/map.js) */
+.hm {
+  position: relative; overflow: hidden; touch-action: none;
+  background: #0d1118 radial-gradient(ellipse at center, #161c26 0%, #0b0e14 75%);
+}
+.hm-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 20px 80px rgba(0, 0, 0, 0.7); }
+.hm-grid, .hm-overlay, .hm-pings { position: absolute; inset: 0; pointer-events: none; }
+.hm-overlay { overflow: visible; }
+.hm-empty { position: absolute; inset: 0; display: grid; place-items: center; color: #7d8aa0; font: italic 15px Georgia, serif; }
+
+/* cursores por ferramenta */
+.hm[data-tool="select"] { cursor: default; }
+.hm[data-tool="pan"], .hm.hm-space { cursor: grab; }
+.hm[data-tool="ruler"], .hm[data-tool="ping"] { cursor: crosshair; }
+.hm.hm-dragging { cursor: grabbing; }
+
+/* marcação */
+.hm-ping { position: absolute; width: 0; height: 0; }
+.hm-ping i {
+  position: absolute; left: 0; top: 0; width: calc(70px / var(--hm-z, 1)); height: calc(70px / var(--hm-z, 1));
+  border: calc(3px / var(--hm-z, 1)) solid var(--c); border-radius: 50%; transform: translate(-50%, -50%) scale(0.1);
+  box-shadow: 0 0 calc(14px / var(--hm-z, 1)) var(--c); animation: hm-ping 1.5s ease-out forwards;
+}
+.hm-ping i + i { animation-delay: 0.3s; }
+.hm-ping span {
+  position: absolute; left: calc(14px / var(--hm-z, 1)); top: calc(-36px / var(--hm-z, 1)); white-space: nowrap;
+  padding: calc(2px / var(--hm-z, 1)) calc(8px / var(--hm-z, 1)); font: calc(13px / var(--hm-z, 1)) 'Segoe UI', sans-serif; color: #fff;
+  background: rgba(8, 16, 32, 0.85); border: calc(1px / var(--hm-z, 1)) solid var(--c); border-radius: calc(99px / var(--hm-z, 1));
+  animation: hm-fade 1.8s ease-out forwards;
+}
+@keyframes hm-ping { to { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } }
+@keyframes hm-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+
+/* camadas de imagem (mapa base e sobreposições) */
+.hm-layers { position: absolute; inset: 0; overflow: hidden; } /* imagens não passam da borda da cena */
+.hm-lw { position: absolute; inset: 0; pointer-events: none; }
+.hm-layer { position: absolute; max-width: none; user-select: none; -webkit-user-drag: none; image-rendering: auto; }
+.hm-lw.off { display: none; }
+.hm-gm .hm-lw.off { display: block; opacity: 0.22; } /* o mestre vê esmaecida a camada desligada */
+.hm-grid { z-index: 1; }
+.hm-grid.preview { z-index: 4; }
+.hm-triggers, .hm-sel, .hm-overlay, .hm-pings { z-index: 3; }
+.hm-pings { z-index: 5; }
+
+/* áreas de gatilho (só o mestre vê) */
+.hm-triggers { position: absolute; inset: 0; pointer-events: none; }
+.hm-trig { position: absolute; border: calc(2px / var(--hm-z, 1)) dashed rgba(255, 196, 64, 0.55); background: rgba(255, 196, 64, 0.05); border-radius: calc(4px / var(--hm-z, 1)); }
+.hm-trig.on { border-color: rgba(61, 220, 132, 0.7); background: rgba(61, 220, 132, 0.05); }
+.hm-trig.sel { border-style: solid; }
+.hm-trig-tag {
+  position: absolute; left: 0; top: 0; transform: translateY(-100%); pointer-events: auto; cursor: pointer; white-space: nowrap;
+  padding: calc(2px / var(--hm-z, 1)) calc(8px / var(--hm-z, 1)); font: 600 calc(11px / var(--hm-z, 1)) 'Segoe UI', sans-serif;
+  color: #241800; background: #ffc440; border: none; border-radius: calc(4px / var(--hm-z, 1)) calc(4px / var(--hm-z, 1)) 0 0;
+}
+.hm-trig.on .hm-trig-tag { color: #04210f; background: #3ddc84; }
+
+/* moldura de seleção da camada */
+.hm-sel { position: absolute; pointer-events: none; outline: calc(2px / var(--hm-z, 1)) solid #5ab4ff; box-shadow: 0 0 0 calc(1px / var(--hm-z, 1)) rgba(0, 0, 0, 0.6); }
+.hm-sel.locked { outline-style: dashed; outline-color: #8b97ab; }
+.hm-h, .hm-rot { position: absolute; width: calc(12px / var(--hm-z, 1)); height: calc(12px / var(--hm-z, 1)); margin: calc(-6px / var(--hm-z, 1)); pointer-events: auto;
+  background: #fff; border: calc(2px / var(--hm-z, 1)) solid #5ab4ff; border-radius: calc(2px / var(--hm-z, 1)); }
+.hm-h.nw { left: 0; top: 0; cursor: nwse-resize; } .hm-h.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.hm-h.ne { left: 100%; top: 0; cursor: nesw-resize; } .hm-h.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.hm-rot { left: 50%; top: calc(-30px / var(--hm-z, 1)); border-radius: 50%; cursor: grab; }
+.hm-rot::after { content: ''; position: absolute; left: 50%; top: 100%; width: calc(2px / var(--hm-z, 1)); height: calc(18px / var(--hm-z, 1)); margin-left: calc(-1px / var(--hm-z, 1)); background: #5ab4ff; }
+.hm-sel.locked .hm-h, .hm-sel.locked .hm-rot, .hm-sel.no-handles .hm-h, .hm-sel.no-handles .hm-rot { display: none; }
+.hm[data-tool="layer"] { cursor: default; }
+.hm[data-tool="trigger"] { cursor: crosshair; }
+
+/* tokens */
+.hm-tokens { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.hm-tok { position: absolute; display: grid; place-items: center; border-radius: 50%; pointer-events: auto; cursor: default;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 55%, #fff) 0, var(--c) 45%, color-mix(in srgb, var(--c) 55%, #000) 100%);
+  box-shadow: 0 0 0 calc(3px / var(--hm-z, 1)) rgba(10, 14, 22, 0.9), 0 0 0 calc(5px / var(--hm-z, 1)) var(--c), 0 calc(4px / var(--hm-z, 1)) calc(14px / var(--hm-z, 1)) rgba(0, 0, 0, 0.6);
+  transition: left 0.12s, top 0.12s; }
+.hm-tok b { font-family: Georgia, serif; font-weight: 700; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7); line-height: 1; }
+.hm-tok span { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: calc(6px / var(--hm-z, 1)); white-space: nowrap;
+  padding: calc(1px / var(--hm-z, 1)) calc(7px / var(--hm-z, 1)); font: 600 calc(12px / var(--hm-z, 1)) 'Segoe UI', sans-serif; color: #fff;
+  background: rgba(8, 14, 24, 0.85); border-radius: calc(99px / var(--hm-z, 1)); pointer-events: none; }
+.hm-tok.mine { cursor: grab; }
+.hm-tok.dragging { cursor: grabbing; transition: none; z-index: 2; filter: brightness(1.15); }

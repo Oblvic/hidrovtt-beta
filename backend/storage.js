@@ -8,6 +8,7 @@
 //   desc-<n>.<ext>    imagens dos blocos da descrição
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 let dataDir = path.resolve(__dirname, '..', 'bd', 'worlds');
 
@@ -76,6 +77,10 @@ function slugify(name) {
 
 /* ---------- validação ---------- */
 const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+// tamanho máximo de cada campo do cartão (HTML, CSS, JS)
+const CARD_MAX = 300000;
+// altura do cartão: 0 = automática (segue o conteúdo); senão 80–1200 px
+const cardHeight = (v) => { const h = Math.round(Number(v) || 0); return h <= 0 ? 0 : Math.min(1200, Math.max(80, h)); };
 const clamp = (n, min, max, def) => (n !== null && n !== '' && Number.isFinite(Number(n)) ? Math.min(max, Math.max(min, Number(n))) : def);
 
 function cleanPage(input = {}, hasCustomFont = false) {
@@ -170,10 +175,14 @@ function defaultScene(n = 1) {
 // Camada de imagem da cena (mapa base, sobreposições como telhado/segundo andar...)
 //   x, y = centro em pixels da cena; w, h = tamanho desenhado; rot em graus.
 //   trigger = área (x, y, w, h) que liga/desliga a camada; clip = só aparece dentro da área.
-const isAssetName = (f) => typeof f === 'string' && /^[a-z0-9][a-z0-9-]{0,80}\.(png|jpg|webp|gif)$/.test(f);
+const isAssetName = (f) => typeof f === 'string' && /^[a-z0-9][a-z0-9-]{0,80}\.(png|jpg|webp|gif|mp3|ogg|wav|m4a)$/.test(f);
+const isImageAsset = (f) => isAssetName(f) && /\.(png|jpg|webp|gif)$/.test(f);
+const isAudioAsset = (f) => isAssetName(f) && /\.(mp3|ogg|wav|m4a)$/.test(f);
+const AUDIO_TYPES = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a' };
+const cleanId = (v, def) => (typeof v === 'string' && /^[a-z0-9-]{1,40}$/.test(v) ? v : def);
 function cleanLayer(l, i) {
   l = l || {};
-  if (!isAssetName(l.asset)) return null;
+  if (!isImageAsset(l.asset)) return null;
   const n = (v, min, max, def) => clamp(v, min, max, def);
   const t = l.trigger;
   return {
@@ -197,19 +206,214 @@ function cleanLayer(l, i) {
   };
 }
 
-// Token no mapa. owner = id do personagem, ou "p:<nome do jogador>", ou vazio (NPC do mestre)
+// owner = id do personagem, "u:<id do jogador>" ou vazio (NPC).
+// "p:<nome>" antigo fica sem permissão até o mestre reatribuir.
 function cleanToken(t, i) {
   t = t || {};
   return {
     id: (typeof t.id === "string" && /^[a-z0-9-]{1,40}$/.test(t.id)) ? t.id : `token-${i + 1}`,
     owner: String(t.owner || '').slice(0, 64),
+    char: cleanId(t.char, ''),          // ficha ligada ao token (Fichas e Jogadores)
+    img: typeof t.img === 'string' && t.img.length <= 120 && !/[\\/]/.test(t.img) ? t.img : '', // imagem do token (retrato da ficha)
     name: String(t.name || 'Token').trim().slice(0, 30) || 'Token',
     color: isColor(t.color) ? t.color : null,
     x: clamp(t.x, -100000, 100000, 0), y: clamp(t.y, -100000, 100000, 0),
     size: clamp(t.size, 0.5, 6, 1),
+    vision: t.vision === true,          // enxerga (revela a névoa)
+    sight: clamp(t.sight, 0, 200, 0),   // alcance da visão em quadrados (0 = sem limite)
+    darkvision: clamp(t.darkvision, 0, 200, 0), // visão no escuro: quadrados ao redor no entardecer/noite
+    light: cleanLightSpec(t.light),     // luz que o token carrega (tocha, lanterna...) ou null
   };
 }
 
+// Luz: raios em quadrados (claro / penumbra), cor e animação
+const LIGHT_ANIMS = ['none', 'flicker', 'pulse', 'blink'];
+function cleanLightSpec(l) {
+  if (!l || typeof l !== 'object') return null;
+  const dim = clamp(l.dim, 0, 100, 0);
+  if (!(dim > 0)) return null;
+  return {
+    preset: typeof l.preset === 'string' ? l.preset.replace(/[^a-z]/g, '').slice(0, 20) : '',
+    bright: clamp(l.bright, 0, dim, Math.min(dim, 4)),
+    dim,
+    color: isColor(l.color) ? l.color : '#ffb35c',
+    intensity: clamp(l.intensity, 0.1, 1, 0.8),  // força do brilho
+    anim: LIGHT_ANIMS.includes(l.anim) ? l.anim : 'none',
+    period: clamp(l.period, 0.1, 30, 2.5),       // segundos por ciclo da animação (velocidade)
+    amp: clamp(l.amp, 0, 1, 0.5),                // força da animação
+    off: clamp(l.off, 0.02, 10, 0.25),           // piscar: tempo apagada em cada ciclo (s)
+  };
+}
+function cleanLight(l, i) {
+  l = l || {};
+  const spec = cleanLightSpec(l);
+  if (!spec) return null;
+  return {
+    id: cleanId(l.id, `luz-${i + 1}`),
+    name: String(l.name || `Luz ${i + 1}`).trim().slice(0, 40) || `Luz ${i + 1}`,
+    x: clamp(l.x, -100000, 100000, 0), y: clamp(l.y, -100000, 100000, 0),
+    ...spec,
+    on: l.on !== false,
+  };
+}
+
+// Parede, janela ou porta: segmento em pixels da cena (veja frontend/shared/vision.js)
+const WALL_KINDS = ['wall', 'translucent', 'temp', 'window', 'door'];
+function cleanWall(w, i) {
+  w = w || {};
+  const p = (v) => Math.round(clamp(v, -100000, 100000, NaN));
+  const out = {
+    id: cleanId(w.id, `parede-${i + 1}`),
+    kind: WALL_KINDS.includes(w.kind) ? w.kind : 'wall',
+    x1: p(w.x1), y1: p(w.y1), x2: p(w.x2), y2: p(w.y2),
+  };
+  if ([out.x1, out.y1, out.x2, out.y2].some((v) => !Number.isFinite(v))) return null;
+  if (out.x1 === out.x2 && out.y1 === out.y2) return null;
+  if (out.kind === 'temp') out.seen = w.seen === true; // já foi vista (e sumiu)
+  if (out.kind === 'window' || out.kind === 'door') {
+    if (Number.isFinite(Number(w.rot))) out.rot = ((Math.round(Number(w.rot)) % 360) + 360) % 360; // ângulo (graus)
+    // o que a porta/janela tirou do quadrado e as ligações que criou (para devolver ao apagar)
+    const seg = (f) => Array.isArray(f) && f.length === 4 && f.every((v) => Number.isFinite(v) && Math.abs(v) <= 100000);
+    out.fill = (Array.isArray(w.fill) ? w.fill : []).filter(seg).slice(0, 12).map((f) => f.map(Math.round));
+    out.links = (Array.isArray(w.links) ? w.links : []).filter((id) => typeof id === 'string' && /^[a-z0-9-]{1,40}$/.test(id)).slice(0, 12);
+  }
+  if (out.kind === 'door') {
+    out.name = String(w.name || '').trim().slice(0, 30);
+    out.open = w.open === true;
+    out.locked = w.locked === true; // jogadores não abrem
+    out.secret = w.secret === true; // jogadores só veem como parede enquanto fechada
+  }
+  return out;
+}
+
+// Objeto da mesa: imagem (PNG etc.) colocada por cima do mapa, fora das camadas
+function cleanObject(o, i) {
+  o = o || {};
+  if (!isImageAsset(o.asset)) return null;
+  const n = (v, min, max, def) => clamp(v, min, max, def);
+  return {
+    id: cleanId(o.id, `objeto-${i + 1}`),
+    name: String(o.name || `Objeto ${i + 1}`).trim().slice(0, 40) || `Objeto ${i + 1}`,
+    asset: o.asset,
+    x: n(o.x, -100000, 100000, 0), y: n(o.y, -100000, 100000, 0),
+    w: n(o.w, 4, 100000, 70), h: n(o.h, 4, 100000, 70),
+    nw: n(o.nw, 1, 100000, 70), nh: n(o.nh, 1, 100000, 70),
+    rot: n(o.rot, -360, 360, 0),
+    opacity: n(o.opacity, 0, 1, 1),
+    gmOnly: o.gmOnly === true,
+    locked: o.locked === true,
+  };
+}
+
+// Som colocado na cena: toca para quem está perto (raio em quadrados; 0 = a cena toda)
+function cleanSound(s, i) {
+  s = s || {};
+  if (!isAudioAsset(s.asset)) return null;
+  return {
+    id: cleanId(s.id, `som-${i + 1}`),
+    name: String(s.name || `Som ${i + 1}`).trim().slice(0, 40) || `Som ${i + 1}`,
+    asset: s.asset,
+    x: clamp(s.x, -100000, 100000, 0), y: clamp(s.y, -100000, 100000, 0),
+    radius: clamp(s.radius, 0, 200, 6),
+    volume: clamp(s.volume, 0, 1, 0.8),
+    loop: s.loop !== false,
+    playing: s.playing === true,
+    at: Math.round(clamp(s.at, 0, 1e14, 0)), // quando começou a tocar (para tocar de novo os sons sem repetição)
+  };
+}
+
+// Névoa: explored = o que já foi visto (4 × 4 sub-quadrados por quadrado, em trechos base 36; veja vision.js).
+// Se a cena mudar de tamanho, a memória é descartada.
+// Área de gatilho (Ativos › Interativos): veja frontend/shared/triggers.js
+const TRIG_ICONS = ['none', 'alert', 'question', 'hand', 'eye', 'scroll', 'star', 'door'];
+function cleanAction(a) {
+  a = a || {};
+  const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const pick = (v, list, def) => (list.includes(v) ? v : def);
+  switch (a.type) {
+    case 'door': return { type: 'door', target: cleanId(a.target, ''), op: pick(a.op, ['open', 'close', 'toggle'], 'toggle') };
+    case 'light': return { type: 'light', target: cleanId(a.target, ''), op: pick(a.op, ['on', 'off', 'toggle'], 'toggle') };
+    case 'sound': return { type: 'sound', target: cleanId(a.target, ''), op: pick(a.op, ['play', 'stop'], 'play') };
+    case 'sfx': return isAudioAsset(a.asset) ? { type: 'sfx', asset: a.asset, volume: clamp(a.volume, 0, 1, 0.8) } : { type: 'sfx', asset: '', volume: clamp(a.volume, 0, 1, 0.8) };
+    case 'image': return { type: 'image', asset: isImageAsset(a.asset) ? a.asset : '', title: txt(a.title, 80), caption: txt(a.caption, 300) };
+    case 'html': return { type: 'html', title: txt(a.title, 80), html: txt(a.html, CARD_MAX), css: txt(a.css, CARD_MAX), js: txt(a.js, CARD_MAX), width: Math.round(clamp(a.width, 240, 1000, 520)), height: cardHeight(a.height) };
+    case 'chat': return { type: 'chat', text: txt(a.text, 500), to: pick(a.to, ['all', 'self', 'gm'], 'all') };
+    case 'reveal': return { type: 'reveal' };
+    case 'teleport': return { type: 'teleport', x: clamp(a.x, -100000, 100000, NaN), y: clamp(a.y, -100000, 100000, NaN) };
+    default: return null;
+  }
+}
+function cleanTrigger(t, i) {
+  t = t || {};
+  const n = (v, def) => clamp(v, -100000, 100000, def);
+  const w = clamp(t.w, 10, 200000, NaN), h = clamp(t.h, 10, 200000, NaN);
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return null;
+  const pick = (v, list, def) => (list.includes(v) ? v : def);
+  return {
+    id: cleanId(t.id, `gatilho-${i + 1}`),
+    name: String(t.name || `Gatilho ${i + 1}`).trim().slice(0, 40) || `Gatilho ${i + 1}`,
+    x: n(t.x, 0), y: n(t.y, 0), w, h,
+    on: t.on !== false,
+    when: pick(t.when, ['enter', 'leave', 'click', 'both'], 'enter'),
+    who: pick(t.who, ['players', 'any'], 'players'),
+    repeat: pick(t.repeat, ['once', 'perPlayer', 'always'], 'once'),
+    audience: pick(t.audience, ['self', 'all'], 'self'),
+    near: t.near !== false,
+    visible: t.visible === true,
+    icon: pick(t.icon, TRIG_ICONS, 'alert'),
+    label: String(t.label || '').slice(0, 40),
+    used: t.used === true,
+    usedBy: (Array.isArray(t.usedBy) ? t.usedBy : []).filter((x) => typeof x === 'string' && x.length <= 64).slice(-1000),
+    actions: (Array.isArray(t.actions) ? t.actions : []).slice(0, 20).map(cleanAction).filter(Boolean),
+  };
+}
+
+function cleanFog(f, cols, rows) {
+  f = f || {};
+  const dims = `${cols}x${rows}@4`;
+  const explored = f.dims === dims && typeof f.explored === 'string' && f.explored.length <= 500000 && /^[0-9a-z.]*$/.test(f.explored) ? f.explored : '';
+  return {
+    enabled: f.enabled === true,
+    mode: f.mode === 'dynamic' ? 'dynamic' : 'radius',
+    time: f.time === 'dusk' || f.time === 'night' ? f.time : 'day', // período: dia, entardecer ou noite
+    nightBase: clamp(f.nightBase, 0, 50, 1),  // noite: quadrados ao redor que todo token enxerga
+    duskBase: clamp(f.duskBase, 0, 50, 6),    // entardecer: idem
+    explored, dims,
+  };
+}
+
+// Moldes de área de efeito (régua de magia): origem + vetor do arrasto
+const TEMPLATE_SHAPES = ['circle', 'cone', 'line', 'square'];
+const cleanOwner = (v) => (typeof v === 'string' && /^[a-zA-Z0-9:_-]{0,80}$/.test(v) ? v : '');
+function cleanTemplate(t, i) {
+  t = t || {};
+  if (!TEMPLATE_SHAPES.includes(t.shape)) return null;
+  const n = (v) => Math.round(clamp(v, -100000, 100000, 0));
+  const dx = n(t.dx), dy = n(t.dy);
+  if (!dx && !dy) return null;
+  return { id: cleanId(t.id, `molde-${i + 1}`), shape: t.shape, x: n(t.x), y: n(t.y), dx, dy, color: isColor(t.color) ? t.color : '#ff7a3c', owner: cleanOwner(t.owner) };
+}
+// Desenhos e anotações: traço livre, linha, retângulo, elipse, texto
+const DRAW_KINDS = ['free', 'line', 'rect', 'ellipse', 'text'];
+function cleanDrawing(d, i) {
+  d = d || {};
+  if (!DRAW_KINDS.includes(d.kind)) return null;
+  const max = d.kind === 'free' ? 3000 : d.kind === 'text' ? 1 : 2;
+  const pts = (Array.isArray(d.pts) ? d.pts : []).slice(0, max)
+    .filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+    .map((p) => [Math.round(clamp(p[0], -100000, 100000, 0)), Math.round(clamp(p[1], -100000, 100000, 0))]);
+  if (pts.length < (d.kind === 'text' ? 1 : 2)) return null;
+  const text = d.kind === 'text' ? String(d.text || '').slice(0, 500) : '';
+  if (d.kind === 'text' && !text.trim()) return null;
+  return {
+    id: cleanId(d.id, `desenho-${i + 1}`), kind: d.kind, pts,
+    color: isColor(d.color) ? d.color : '#ff5a5a',
+    width: Math.round(clamp(d.width, 1, 60, 4)),
+    fill: !!d.fill && (d.kind === 'rect' || d.kind === 'ellipse'),
+    text, size: Math.round(clamp(d.size, 8, 300, 28)),
+    gmOnly: !!d.gmOnly, owner: cleanOwner(d.owner),
+  };
+}
 function uniqueIds(list) {
   const seen = new Set();
   list.forEach((x, k) => { while (seen.has(x.id)) x.id = `${x.id}-${k}`; seen.add(x.id); });
@@ -241,6 +445,14 @@ function cleanScene(sc, i) {
     gridUnit: String(sc.gridUnit == null ? 'm' : sc.gridUnit).trim().slice(0, 8),
     layers,
     tokens: uniqueIds((Array.isArray(sc.tokens) ? sc.tokens : []).slice(0, 100).map(cleanToken)),
+    walls: uniqueIds((Array.isArray(sc.walls) ? sc.walls : []).slice(0, 2000).map(cleanWall).filter(Boolean)),
+    objects: uniqueIds((Array.isArray(sc.objects) ? sc.objects : []).slice(0, 300).map(cleanObject).filter(Boolean)),
+    sounds: uniqueIds((Array.isArray(sc.sounds) ? sc.sounds : []).slice(0, 50).map(cleanSound).filter(Boolean)),
+    lights: uniqueIds((Array.isArray(sc.lights) ? sc.lights : []).slice(0, 100).map(cleanLight).filter(Boolean)),
+    triggers: uniqueIds((Array.isArray(sc.triggers) ? sc.triggers : []).slice(0, 100).map(cleanTrigger).filter(Boolean)),
+    templates: uniqueIds((Array.isArray(sc.templates) ? sc.templates : []).slice(0, 100).map(cleanTemplate).filter(Boolean)),
+    drawings: uniqueIds((Array.isArray(sc.drawings) ? sc.drawings : []).slice(0, 500).map(cleanDrawing).filter(Boolean)),
+    fog: cleanFog(sc.fog, Math.round(clamp(sc.cols, 5, 200, d.cols)), Math.round(clamp(sc.rows, 5, 200, d.rows))),
   };
 }
 function cleanTable(t = {}) {
@@ -249,7 +461,7 @@ function cleanTable(t = {}) {
   const seen = new Set();
   scenes.forEach((sc, i) => { while (seen.has(sc.id)) sc.id = `${sc.id}-${i}`; seen.add(sc.id); });
   // a mesa pode começar sem nenhuma cena; o mestre cria quando quiser
-  const activeScene = scenes.some((sc) => sc.id === t.activeScene) ? t.activeScene : scenes.length ? scenes[0].id : null;
+  const activeScene = t.activeScene === null ? null : scenes.some((sc) => sc.id === t.activeScene) ? t.activeScene : scenes.length ? scenes[0].id : null;
   const hotbar = Array.from({ length: HOTBAR_SIZE }, (_, i) => {
     const h = (Array.isArray(t.hotbar) ? t.hotbar : [])[i];
     if (!h || !String(h.command || '').trim()) return null;
@@ -278,7 +490,10 @@ function getWorld(id) {
   try {
     const w = JSON.parse(fs.readFileSync(file, 'utf8'));
     w.playerPage = cleanPage(w.playerPage, !!(w.playerPage && w.playerPage.customFont));
-    w.characters = Array.isArray(w.characters) ? w.characters : [];
+    w.characters = (Array.isArray(w.characters) ? w.characters : []).map(cleanCharacter).filter(Boolean);
+    w.items = (Array.isArray(w.items) ? w.items : []).map((e, i) => cleanEntry(e, i, 'item', false)).filter(Boolean);
+    w.abilities = (Array.isArray(w.abilities) ? w.abilities : []).map((e, i) => cleanEntry(e, i, 'ability', false)).filter(Boolean);
+    w.sheet = cleanSheet(w.sheet);
     w.cover = w.cover || null;
     if (!Array.isArray(w.blocks)) w.blocks = w.description ? [{ type: 'text', text: w.description }] : [];
     Object.assign(w, cleanTable(w));
@@ -288,10 +503,20 @@ function getWorld(id) {
   }
 }
 
+function atomicJson(file, value) {
+  const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally {
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  }
+}
+
 function saveWorld(world) {
   const dir = worldDir(world.id);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'world.json'), JSON.stringify(world, null, 2), 'utf8');
+  atomicJson(path.join(dir, 'world.json'), world);
   return world;
 }
 
@@ -374,6 +599,214 @@ function saveTable(id, table) {
   return { scenes: w.scenes, activeScene: w.activeScene, startScene: w.startScene, hotbar: w.hotbar };
 }
 
+// O servidor também persiste a cena e os movimentos, sem depender da janela do mestre.
+function saveScene(id, scene) {
+  const w = getWorld(id);
+  if (!w) throw new Error('Campanha não encontrada.');
+  if (scene === null) {
+    w.activeScene = null;
+  } else {
+    const sc = cleanScene(scene, 0);
+    const index = w.scenes.findIndex((s) => s.id === sc.id);
+    if (index < 0) {
+      if (w.scenes.length >= 50) throw new Error('Limite de 50 cenas atingido.');
+      w.scenes.push(sc);
+    } else w.scenes[index] = sc;
+    w.activeScene = sc.id;
+  }
+  return saveWorld(w);
+}
+
+// Credenciais ficam fora de world.json e nunca são enviadas na lista de jogadores.
+function getPlayers(id) {
+  const file = path.join(worldDir(id), 'players.json');
+  if (!fs.existsSync(file)) return [];
+  const records = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(records)) throw new Error('Cadastro de jogadores inválido.');
+  return records;
+}
+function addPlayer(id, player) {
+  if (!getWorld(id)) throw new Error('Campanha não encontrada.');
+  const players = getPlayers(id);
+  if (players.length >= 1000) throw new Error('Limite de jogadores cadastrados atingido.');
+  if (players.some((p) => p.name.toLocaleLowerCase('pt-BR') === player.name.toLocaleLowerCase('pt-BR'))) {
+    throw new Error('Esse nome já está cadastrado. Use o navegador original ou escolha outro nome.');
+  }
+  atomicJson(path.join(worldDir(id), 'players.json'), [...players, player]);
+}
+
+// O mestre cadastra o jogador antes dele entrar: a conta fica sem credencial até o primeiro login com esse nome.
+function registerPlayer(id, name) {
+  const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  if (!clean) throw new Error('Digite o nome do jogador.');
+  const player = { id: crypto.randomUUID(), name: clean, tokenHash: '', registered: true };
+  addPlayer(id, player);
+  return { id: player.id, name: player.name, claimed: false };
+}
+function claimPlayer(id, accountId, tokenHash) {
+  const players = getPlayers(id).map((p) => (p.id === accountId ? { ...p, tokenHash, registered: false } : p));
+  atomicJson(path.join(worldDir(id), 'players.json'), players);
+}
+function removePlayer(id, accountId) {
+  atomicJson(path.join(worldDir(id), 'players.json'), getPlayers(id).filter((p) => p.id !== accountId));
+  const w = getWorld(id);
+  if (!w) return;
+  let changed = false;
+  for (const c of w.characters) if ((c.players || []).includes(accountId)) { c.players = c.players.filter((x) => x !== accountId); changed = true; }
+  if (changed) saveWorld(w);
+}
+
+/* ---------- Fichas, NPCs, itens e habilidades (aba "Fichas e Jogadores") ---------- */
+// Modelo da ficha (montável pelo mestre): atributos, recursos (com atual/máximo) e campos.
+const SHEET_KEY = /^[a-z0-9_]{1,24}$/;
+const SHEET_DEFAULTS = require('../frontend/shared/sheetdefault');
+const ENTRY_ICONS = require('../frontend/shared/entryicons');
+const DEFAULT_SHEET = SHEET_DEFAULTS.DEFAULT;
+const keyName = (x, i, prefix) => ({
+  key: typeof x.key === 'string' && SHEET_KEY.test(x.key) ? x.key : `${prefix}${i + 1}`,
+  name: String(x.name || '').trim().slice(0, 40) || `${prefix.toUpperCase()} ${i + 1}`,
+});
+const uniqueKeys = (list) => { const seen = new Set(); return list.filter((x) => !seen.has(x.key) && seen.add(x.key)); };
+const oneLine = (v, n) => String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').slice(0, n);
+const COLOR_OR = (c, def) => (isColor(c) ? c : def);
+const BLOCK_KEY = /^[a-zA-Z0-9_]{1,24}$/;
+// blocos da folha: posição, tamanho e opções (texto curto) de cada um
+function cleanBlock(b, i) {
+  if (!b || typeof b !== 'object' || !SHEET_DEFAULTS.TYPES.includes(b.type)) return null;
+  const p = {};
+  for (const [k, v] of Object.entries(b.p && typeof b.p === 'object' ? b.p : {}).slice(0, 20)) {
+    if (BLOCK_KEY.test(k) && ['string', 'number', 'boolean'].includes(typeof v)) p[k] = typeof v === 'string' ? oneLine(v, 400) : typeof v === 'boolean' ? (v ? '1' : '') : v;
+  }
+  return {
+    id: cleanId(b.id, `b${i + 1}`), type: b.type,
+    x: Math.round(clamp(b.x, -2000, 4000, 0)), y: Math.round(clamp(b.y, -2000, 4000, 0)),
+    w: Math.round(clamp(b.w, 8, 4000, 100)), h: Math.round(clamp(b.h, 8, 4000, 40)), p,
+  };
+}
+function cleanSheet(s) {
+  // modelo da versão anterior (sem folha de blocos): volta ao modelo padrão
+  if (!s || typeof s !== 'object' || !s.layout) return JSON.parse(JSON.stringify(DEFAULT_SHEET));
+  const D = DEFAULT_SHEET;
+  const list = (v, max) => (Array.isArray(v) ? v : []).slice(0, max).filter((x) => x && typeof x === 'object');
+  const roll = (v) => oneLine(v, 120);
+  const rules = s.rules && typeof s.rules === 'object' ? s.rules : {};
+  const th = s.layout.theme && typeof s.layout.theme === 'object' ? s.layout.theme : {};
+  const cu = s.custom && typeof s.custom === 'object' ? s.custom : {};
+  return {
+    attrs: uniqueKeys(list(s.attrs, 30).map((x, i) => ({ ...keyName(x, i, 'a'), abbr: oneLine(x.abbr, 6), def: Math.round(clamp(x.def, -999, 9999, 10)), roll: roll(x.roll), saveRoll: roll(x.saveRoll) }))),
+    res: uniqueKeys(list(s.res, 12).map((x, i) => ({ ...keyName(x, i, 'r'), max: Math.round(clamp(x.max, 0, 99999, 10)), color: COLOR_OR(x.color, '#5ab4ff') }))),
+    fields: uniqueKeys(list(s.fields, 40).map((x, i) => ({ ...keyName(x, i, 'c'), type: ['text', 'number', 'long'].includes(x.type) ? x.type : 'text' }))),
+    stats: uniqueKeys(list(s.stats, 40).map((x, i) => ({ ...keyName(x, i, 'e'), formula: oneLine(x.formula, 200) }))),
+    skills: uniqueKeys(list(s.skills, 80).map((x, i) => ({ ...keyName(x, i, 'p'), attr: typeof x.attr === 'string' && SHEET_KEY.test(x.attr) ? x.attr : '', roll: roll(x.roll) }))),
+    rules: {
+      mod: oneLine(rules.mod, 120) || D.rules.mod, check: roll(rules.check) || D.rules.check,
+      skill: roll(rules.skill) || D.rules.skill, save: roll(rules.save) || D.rules.save, saves: rules.saves !== false,
+    },
+    layout: {
+      w: Math.round(clamp(s.layout.w, 200, 3000, D.layout.w)), h: Math.round(clamp(s.layout.h, 120, 3000, D.layout.h)),
+      theme: Object.fromEntries(['bg', 'panel', 'line', 'accent', 'text', 'muted'].map((k) => [k, COLOR_OR(th[k], D.layout.theme[k])])),
+      blocks: uniqueIds(list(s.layout.blocks, 150).map((b, i) => cleanBlock(b, i)).filter(Boolean)),
+    },
+    custom: {
+      on: cu.on === true, html: txt(cu.html, CARD_MAX), css: txt(cu.css, CARD_MAX), js: txt(cu.js, CARD_MAX),
+      w: Math.round(clamp(cu.w, 300, 2000, 760)), h: Math.round(clamp(cu.h, 200, 2000, 560)),
+    },
+  };
+}
+const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
+// item / habilidade do catálogo (e a cópia que vai para a ficha, com quantidade e de onde veio)
+function cleanEntry(e, i, kind, owned) {
+  e = e || {};
+  const name = String(e.name || '').trim().slice(0, 60);
+  if (!name) return null;
+  const out = {
+    id: cleanId(e.id, `${kind === 'ability' ? 'hab' : 'item'}-${i + 1}`),
+    name, tag: txt(e.tag, 30).trim(), details: txt(e.details, 120), desc: txt(e.desc, 5000),
+  };
+  // ícone, dados, atributo cujo modificador soma, bônus e alcance (para rolar da ficha)
+  out.icon = ENTRY_ICONS.valid(e.icon) ? e.icon : '';
+  out.dice = /^[0-9dD+\- ]{0,40}$/.test(String(e.dice || '')) ? String(e.dice || '').replace(/\s+/g, '').toLowerCase() : '';
+  out.attr = typeof e.attr === 'string' && SHEET_KEY.test(e.attr) ? e.attr : '';
+  out.mod = Math.round(clamp(e.mod, -999, 999, 0));
+  out.range = txt(e.range, 30);
+  if (kind === 'ability') out.cost = txt(e.cost, 30);
+  if (kind === 'item') { out.weight = txt(e.weight, 20); out.value = txt(e.value, 30); }
+  if (owned) {
+    if (kind === 'item') { out.qty = Math.round(clamp(e.qty, 0, 99999, 1)); out.equipped = !!e.equipped; }
+    out.src = cleanId(e.src, '');
+  }
+  return out;
+}
+const PLAYER_ID = /^[0-9a-f-]{36}$/;
+function cleanCharacter(c, i) {
+  c = c || {};
+  const name = String(c.name || '').trim().slice(0, 40);
+  if (!name) return null;
+  const num = (v) => Math.round(clamp(v, -99999, 99999, 0));
+  const attrs = {}, res = {}, fields = {}, skills = {}, saves = {};
+  for (const [k, v] of Object.entries(c.attrs && typeof c.attrs === 'object' ? c.attrs : {}).slice(0, 60)) if (SHEET_KEY.test(k)) attrs[k] = num(v);
+  for (const [k, v] of Object.entries(c.res && typeof c.res === 'object' ? c.res : {}).slice(0, 24)) if (SHEET_KEY.test(k) && v && typeof v === 'object') res[k] = { cur: num(v.cur), max: num(v.max) };
+  for (const [k, v] of Object.entries(c.skills && typeof c.skills === 'object' ? c.skills : {}).slice(0, 120)) if (SHEET_KEY.test(k)) skills[k] = Math.round(clamp(v, 0, 2, 0));
+  for (const [k, v] of Object.entries(c.saves && typeof c.saves === 'object' ? c.saves : {}).slice(0, 60)) if (SHEET_KEY.test(k)) saves[k] = Math.round(clamp(v, 0, 2, 0));
+  for (const [k, v] of Object.entries(c.fields && typeof c.fields === 'object' ? c.fields : {}).slice(0, 80)) if (SHEET_KEY.test(k)) fields[k] = typeof v === 'number' ? num(v) : txt(v, 2000);
+  return {
+    id: cleanId(c.id, `ficha-${i + 1}`),
+    name, subtitle: txt(c.subtitle, 60).trim(),
+    kind: c.kind === 'npc' ? 'npc' : 'pc',
+    color: isColor(c.color) ? c.color : '#5ab4ff',
+    // jogadores que podem escolher esta ficha ao entrar na mesa (ids das contas)
+    players: [...new Set((Array.isArray(c.players) ? c.players : []).filter((p) => typeof p === 'string' && PLAYER_ID.test(p)))].slice(0, 50),
+    attrs, res, fields, skills, saves,
+    portrait: typeof c.portrait === 'string' && c.portrait.length <= 120 && !/[\\/]/.test(c.portrait) ? c.portrait : '',
+    items: uniqueIds((Array.isArray(c.items) ? c.items : []).slice(0, 300).map((e, k) => cleanEntry(e, k, 'item', true)).filter(Boolean)),
+    abilities: uniqueIds((Array.isArray(c.abilities) ? c.abilities : []).slice(0, 300).map((e, k) => cleanEntry(e, k, 'ability', true)).filter(Boolean)),
+    notes: txt(c.notes, 20000),
+    gmNotes: txt(c.gmNotes, 20000), // só o mestre vê
+  };
+}
+const COMP_LISTS = { character: 'characters', item: 'items', ability: 'abilities' };
+function cleanComp(kind, obj, i) {
+  if (kind === 'character') return cleanCharacter(obj, i);
+  return cleanEntry(obj, i, kind, false);
+}
+const COMP_MAX = { characters: 300, items: 1000, abilities: 1000 };
+// grava (cria ou substitui) uma ficha, item ou habilidade; devolve a versão limpa
+function saveComp(id, kind, obj) {
+  const key = COMP_LISTS[kind];
+  if (!key) throw new Error('Tipo inválido.');
+  const w = getWorld(id);
+  if (!w) throw new Error('Campanha não encontrada.');
+  const list = w[key];
+  const clean = cleanComp(kind, obj, list.length);
+  if (!clean) throw new Error('Dê um nome.');
+  const i = list.findIndex((x) => x.id === clean.id);
+  if (i >= 0) list[i] = clean;
+  else {
+    if (list.length >= COMP_MAX[key]) throw new Error('Limite atingido.');
+    list.push(clean);
+  }
+  saveWorld(w);
+  return clean;
+}
+function deleteComp(id, kind, objId) {
+  const key = COMP_LISTS[kind];
+  if (!key) throw new Error('Tipo inválido.');
+  const w = getWorld(id);
+  if (!w) throw new Error('Campanha não encontrada.');
+  w[key] = w[key].filter((x) => x.id !== objId);
+  saveWorld(w);
+  return true;
+}
+function saveSheet(id, sheet) {
+  const w = getWorld(id);
+  if (!w) throw new Error('Campanha não encontrada.');
+  w.sheet = cleanSheet(sheet);
+  saveWorld(w);
+  return w.sheet;
+}
+// jogadores cadastrados (sem as credenciais)
+const listPlayers = (id) => getPlayers(id).map((p) => ({ id: p.id, name: p.name, claimed: !!p.tokenHash }));
+
 /* ---------- Ativos: imagens da campanha (mapas, sobreposições...) em <campanha>/assets ---------- */
 const MAX_ASSET_BYTES = 40 * 1024 * 1024;
 const assetsDir = (id) => path.join(worldDir(id), 'assets');
@@ -383,33 +816,35 @@ function listAssets(id) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(isAssetName).map((file) => {
     const st = fs.statSync(path.join(dir, file));
-    return { file, size: st.size, added: st.mtime.toISOString() };
+    return { file, size: st.size, added: st.mtime.toISOString(), kind: isAudioAsset(file) ? 'audio' : 'image' };
   }).sort((a, b) => b.added.localeCompare(a.added));
 }
-// Guarda uma imagem enviada (dataURL) com um nome seguro e único
+// Guarda uma imagem ou um som enviado (dataURL) com um nome seguro e único
 function addAsset(id, { name, data } = {}) {
   if (!getWorld(id)) throw new Error('Campanha não encontrada.');
-  const m = /^data:(image\/[a-z+]+);base64,(.+)$/i.exec(String(data || ''));
-  if (!m) throw new Error('Imagem inválida.');
-  const ext = IMAGE_TYPES[m[1].toLowerCase()];
-  if (!ext) throw new Error('Use imagens PNG, JPG, WEBP ou GIF.');
+  const m = /^data:((?:image|audio)\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(data || ''));
+  if (!m) throw new Error('Arquivo inválido.');
+  const type = m[1].toLowerCase();
+  const ext = IMAGE_TYPES[type] || AUDIO_TYPES[type];
+  if (!ext) throw new Error('Use imagens PNG, JPG, WEBP ou GIF, ou sons MP3, OGG, WAV ou M4A.');
   const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > MAX_ASSET_BYTES) throw new Error('Imagem muito grande (máximo 40 MB).');
+  if (buf.length > MAX_ASSET_BYTES) throw new Error('Arquivo muito grande (máximo 40 MB).');
   const dir = assetsDir(id);
   fs.mkdirSync(dir, { recursive: true });
   const base = slugify(String(name || 'imagem').replace(/\.[a-z0-9]+$/i, '')).slice(0, 60) || 'imagem';
   let file = `${base}.${ext}`;
   for (let n = 2; fs.existsSync(path.join(dir, file)); n++) file = `${base}-${n}.${ext}`;
   fs.writeFileSync(path.join(dir, file), buf);
-  return { file, size: buf.length, added: new Date().toISOString() };
+  return { file, size: buf.length, added: new Date().toISOString(), kind: AUDIO_TYPES[type] ? 'audio' : 'image' };
 }
 // Remove uma imagem (vai para a Lixeira). Recusa se alguma cena ainda usa.
 function deleteAsset(id, file) {
   const w = getWorld(id);
   if (!w) throw new Error('Campanha não encontrada.');
   if (!isAssetName(file)) throw new Error('Arquivo inválido.');
-  const used = (w.scenes || []).filter((sc) => (sc.layers || []).some((l) => l.asset === file)).map((sc) => sc.name);
-  if (used.length) throw new Error(`Essa imagem está em uso em: ${used.join(', ')}.`);
+  const uses = (sc) => [...(sc.layers || []), ...(sc.objects || []), ...(sc.sounds || []), ...(sc.triggers || []).flatMap((t) => t.actions || [])].some((x) => x.asset === file || (x.html && x.html.includes(`img:${file}`)));
+  const used = (w.scenes || []).filter(uses).map((sc) => sc.name);
+  if (used.length) throw new Error(`Esse arquivo está em uso em: ${used.join(', ')}.`);
   const full = path.join(assetsDir(id), file);
   if (!fs.existsSync(full)) return true;
   const trash = path.join(path.dirname(dataDir), 'Lixeira', 'ativos');
@@ -485,4 +920,4 @@ function mediaPath(world, kind, index) {
   return fs.existsSync(full) ? full : null;
 }
 
-module.exports = { saveTable, cleanScene, listAssets, addAsset, deleteAsset, assetPath, setDataDir, listWorlds, getWorld, getWorldForEdit, createWorld, updateWorld, deleteWorld, touchWorld, mediaPath, dataDirPath: () => dataDir, FONTS, DEFAULT_PAGE, CUSTOM_FONT };
+module.exports = { registerPlayer, claimPlayer, removePlayer, saveComp, deleteComp, saveSheet, listPlayers, cleanCharacter, cleanSheet, cleanTemplate, cleanDrawing, saveTable, saveScene, getPlayers, addPlayer, cleanScene, listAssets, addAsset, deleteAsset, assetPath, setDataDir, listWorlds, getWorld, getWorldForEdit, createWorld, updateWorld, deleteWorld, touchWorld, mediaPath, dataDirPath: () => dataDir, FONTS, DEFAULT_PAGE, CUSTOM_FONT };

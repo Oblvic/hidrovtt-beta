@@ -13,11 +13,16 @@ let campaign = null;      // dados públicos da campanha
 let me = null;            // você, como o servidor te vê
 let players = [];
 let characters = [];
+let sessionToken = null;
+let assetToken = null;
+let joinData = null;
+let joined = false;
+let joining = false;
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-const key = (k) => `hidro.${k}.${campaign ? campaign.name : ''}`;
+const key = (k) => `hidro.${k}.${campaign ? campaign.id || campaign.name : ''}`;
 
 /* ================= Entrada ================= */
 function preload(src) {
@@ -34,6 +39,8 @@ async function boot() {
   ld.set(0.3, 'Carregando campanha…');
 
   const c = (campaign = status.campaign);
+  const rememberedSession = store.get(key('session'), null);
+  sessionToken = typeof rememberedSession === 'string' && /^[a-f0-9]{64}$/.test(rememberedSession) ? rememberedSession : null;
   characters = c.characters || [];
   const coverUrl = c.hasCover ? '/campaign/cover' : null;
   const backgroundUrl = c.hasBackground ? '/campaign/background' : null;
@@ -68,20 +75,50 @@ function wireJoin() {
     const pass = $('.pp-pass', landing);
     err.hidden = true;
     if (!name.value.trim()) { err.textContent = 'Digite o seu nome.'; err.hidden = false; name.focus(); return; }
+    if (!socket.connected) { err.textContent = 'Aguardando conexão com a mesa…'; err.hidden = false; return; }
     // personagem e cor da última vez nesta campanha (se houver)
     const saved = store.get(key('setup'), null);
-    socket.emit('player:join', { password: pass ? pass.value : '', name: name.value.trim(), character: saved ? saved.character : undefined, color: saved ? saved.color : undefined }, (res) => {
-      if (!res.ok) { err.textContent = res.error; err.hidden = false; return; }
-      store.set('hidro.playerName', name.value.trim());
-      if (res.characters) characters = res.characters;
-      enterTable(res);
-      // primeira vez (ou o personagem de antes está ocupado): abre a janelinha
-      if (res.you.pending) openSetup(true, res.setupError);
-    });
+    joinData = { password: pass ? pass.value : '', name: name.value.trim(), character: saved ? saved.character : undefined, color: saved ? saved.color : undefined };
+    joinTable(false);
   };
   $('.pp-enter', landing).onclick = enter;
   landing.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') enter(); });
 }
+
+function joinTable(reconnecting) {
+  if (joining || !joinData || !socket.connected) return;
+  joining = true;
+  const connectionId = socket.id;
+  socket.timeout(8000).emit('player:join', { ...joinData, resume: reconnecting, ...(sessionToken ? { sessionToken } : {}) }, (error, res) => {
+    if (connectionId !== socket.id) return;
+    joining = false;
+    if (error || !res || !res.ok) {
+      if (res && res.resetCredential) { sessionToken = null; store.set(key('session'), null); }
+      joined = false;
+      me = null;
+      assetToken = null;
+      players = [];
+      renderPlayers();
+      setScene(null);
+      $('#table').hidden = true;
+      $('#setup').hidden = true;
+      landing.hidden = false;
+      const err = $('.pp-error', landing);
+      err.textContent = (res && res.error) || 'Não foi possível entrar. Tente novamente.';
+      err.hidden = false;
+      return;
+    }
+    joined = true;
+    assetToken = res.assetToken;
+    if (res.sessionToken) { sessionToken = res.sessionToken; store.set(key('session'), sessionToken); }
+    store.set('hidro.playerName', res.you.player || joinData.name);
+    if (res.characters) characters = res.characters;
+    enterTable(res);
+    if (res.you.pending) openSetup(true, res.setupError);
+    if (reconnecting) chat.add({ system: true, text: 'Conexão restabelecida.' });
+  });
+}
+socket.on('connect', () => { if (joined) joinTable(true); });
 
 /* ================= Dicas e avisos ================= */
 function note(msg) {
@@ -107,22 +144,54 @@ document.addEventListener('mouseover', (e) => {
 document.addEventListener('mousedown', () => ($('#tip').hidden = true));
 
 /* ================= Mapa ================= */
+const assetSrc = (f) => `/campaign/asset/${encodeURIComponent(f)}?session=${encodeURIComponent(assetToken || '')}`;
+const owns = (t) => !!me && HidroIdentity.ownsToken(me, t);
 const map = HidroMap.create($('#map'), {
   pingColor: () => (me ? me.color : '#5ab4ff'),
-  assetUrl: (f) => `/campaign/asset/${encodeURIComponent(f)}`,
-  // o jogador arrasta só o próprio token
-  canMoveToken: (t) => ownsToken(t),
-  onTokenMove: (t) => socket.emit('token:move', { id: t.id, x: t.x, y: t.y }),
-  tokenColor: (t) => { const p = players.find((q) => q.role !== 'Mestre' && t.owner && (t.owner === q.characterId || t.owner === `p:${q.player}`)); return p ? p.color : t.color; },
+  assetUrl: assetSrc,
+  // tokens: cada jogador arrasta os seus; paredes e portas fechadas bloqueiam
+  canMoveToken: owns,
+  tokenColor: (t) => { const p = t.owner && players.find((q) => HidroIdentity.ownerOf(q) === t.owner); return t.color || (p && p.color); },
+  viewer: () => ({ owns }),
+  onTokenMove: (t) => {
+    socket.emit('token:move', { id: t.id, x: t.x, y: t.y }, (res) => {
+      if (res && !res.ok) { note(res.error); if (Number.isFinite(res.x)) map.moveToken(t.id, res.x, res.y); }
+    });
+    syncSound();
+  },
+  onBlocked: () => note('Uma parede bloqueia o caminho'),
+  // portas: clique abre/fecha (se não estiver trancada)
+  onDoorClick: (w) => {
+    if (w.locked) return note('A porta está trancada');
+    socket.emit('door:toggle', { id: w.id }, (res) => { if (res && !res.ok) note(res.error); });
+  },
   onPing: (x, y) => socket.emit('ping', { x, y }),
+  // clique no mapa: o servidor vê se há uma área de gatilho de clique ali
+  onMapClick: (x, y) => { if (joined) socket.emit('area:click', { x, y }, (res) => { if (res && res.error) note(res.error); }); },
   onZoom: (z) => { const r = $('#zoom-read'); if (r) r.textContent = Math.round(z * 100) + '%'; },
+  // moldes de área e desenhos: cada jogador cria e apaga os seus (o servidor guarda)
+  canEditAnnot: (it) => !!me && !!it.owner && it.owner === `u:${me.playerId}`,
+  onAnnotAdd: (kind, item) => {
+    if (!joined) return;
+    socket.emit('annot:add', { kind, item }, (res) => { if (res && !res.ok) note(res.error || 'Não deu para colocar'); });
+  },
+  onAnnotDelete: (kind, id) => socket.emit('annot:del', { kind, id }, (res) => { if (res && !res.ok && res.error) note(res.error); }),
   insets: () => {
     const side = Math.max($('#layers').getBoundingClientRect().right, innerWidth - $('#sb-rail').getBoundingClientRect().left) + 12;
     return { left: side, right: side, top: 14, bottom: innerHeight - $('#hotbar').getBoundingClientRect().top + 12 };
   },
 });
-function setScene(sc) { map.setScene(sc || null); } // o jogador não vê o nome da cena
-const ownsToken = (t) => !!me && !!t.owner && (t.owner === me.characterId || t.owner === `p:${me.player}`);
+let current = null;
+function setScene(sc) { current = sc || null; map.setScene(current); syncSound(); } // o jogador não vê o nome da cena
+
+/* ================= Sons da cena ================= */
+// Quem tem token ouve a partir dele; quem não tem, ouve a cena toda.
+const sound = HidroSound.create({ url: assetSrc });
+function syncSound() {
+  if (!current) return sound.update(null, null);
+  const mine = (current.tokens || []).filter(owns);
+  sound.update(current, mine.length ? mine : null);
+}
 
 /* ================= Ferramentas (mesmo jeito da mesa do mestre) ================= */
 const ICON = {
@@ -133,26 +202,28 @@ const ICON = {
   zin: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M11 8v6M8 11h6"/></svg>',
   zout: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6"/></svg>',
   fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  ...window.HidroAnnotIcons,
 };
 const LAYERS = {
-  select: [{ tool: 'select', tip: 'Seleção: arraste o seu token (S)', icon: 'select' }],
+  select: [{ tool: 'select', tip: 'Selecionar (S)', icon: 'select' }],
   move: [{ tool: 'pan', tip: 'Mover o mapa (M) · ou segure Espaço', icon: 'pan' }],
-  measure: [{ tool: 'ruler', tip: 'Régua: conta quadrados (R)', icon: 'ruler' }],
-  ping: [{ tool: 'ping', tip: 'Marcar no mapa (P) · ou Alt + clique', icon: 'ping' }],
+  measure: [{ tool: 'ruler', tip: 'Régua (R) · segurando o clique, Ctrl fixa o trecho e começa outro · Shift = livre', icon: 'ruler' }, ...HidroAnnotUI.templateItems(false)],
+  annot: [{ tool: 'ping', tip: 'Marcar no mapa (P) · ou Alt + clique', icon: 'ping' }, ...HidroAnnotUI.drawItems(false)],
   view: [{ act: 'zin', tip: 'Aproximar (+)', icon: 'zin' }, { act: 'zout', tip: 'Afastar (−)', icon: 'zout' }, { act: 'fit', tip: 'Centralizar (F)', icon: 'fit' }],
 };
-const TOOL_LAYER = { select: 'select', pan: 'move', ruler: 'measure', ping: 'ping' };
+const TOOL_LAYER = { select: 'select', pan: 'move', ruler: 'measure', ping: 'annot', ...HidroAnnotUI.TOOL_LAYER };
 let tool = 'select';
 let flyLayer = null;
 function renderCats() { $$('#layers [data-layer]').forEach((b) => b.classList.toggle('active', b.dataset.layer === TOOL_LAYER[tool] || b.dataset.layer === flyLayer)); }
 function renderFlyout() {
   const fly = $('#flyout');
   if (!flyLayer) { fly.hidden = true; return; }
-  fly.innerHTML = LAYERS[flyLayer].map((it) => it.tool
+  fly.innerHTML = LAYERS[flyLayer].map((it) => it.html ? it.html() : it.tool
     ? `<button class="sub${tool === it.tool ? ' active' : ''}" data-tool="${it.tool}" data-tip="${esc(it.tip)}">${ICON[it.icon]}</button>`
     : `<button class="sub" data-act="${it.act}" data-tip="${esc(it.tip)}">${ICON[it.icon]}</button>`).join('')
     + (flyLayer === 'view' ? '<span class="vsep"></span><span class="zoom-read" id="zoom-read"></span>' : '');
   if ($('#zoom-read')) $('#zoom-read').textContent = Math.round(map.zoom * 100) + '%';
+  HidroAnnotUI.wire(fly, map, () => renderFlyout());
   $$('#flyout [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
   $$('#flyout [data-act]').forEach((b) => (b.onclick = () => doAct(b.dataset.act)));
   const r = $(`#layers [data-layer="${flyLayer}"]`).getBoundingClientRect();
@@ -160,8 +231,12 @@ function renderFlyout() {
   fly.hidden = false;
   fly.style.top = r.top - box.top + r.height / 2 - fly.offsetHeight / 2 + 'px';
 }
-function setTool(t) { tool = t; map.setTool(t); renderCats(); renderFlyout(); }
+function setTool(t) { tool = t; HidroAnnotUI.remember(TOOL_LAYER[t], t); map.setTool(HidroAnnotUI.apply(t, map)); renderCats(); renderFlyout(); }
 function doAct(a) {
+  if (a === 'tpl-clear' || a === 'draw-clear') {
+    const kind = a === 'tpl-clear' ? 'template' : 'drawing';
+    return socket.emit('annot:del', { kind, all: true }, (res) => note(res && res.ok ? (kind === 'template' ? 'Seus moldes foram apagados' : 'Seus desenhos foram apagados') : (res && res.error) || 'Nada para apagar'));
+  }
   if (a === 'zin') map.zoomBy(1.2);
   if (a === 'zout') map.zoomBy(1 / 1.2);
   if (a === 'fit') map.fit();
@@ -170,26 +245,18 @@ $$('#layers [data-layer]').forEach((b) => (b.onclick = () => {
   const l = b.dataset.layer;
   flyLayer = flyLayer === l ? null : l;
   const first = LAYERS[l].find((it) => it.tool);
-  if (first && TOOL_LAYER[tool] !== l) { tool = first.tool; map.setTool(tool); }
+  if (first && TOOL_LAYER[tool] !== l) { tool = HidroAnnotUI.lastTool(l) || first.tool; map.setTool(HidroAnnotUI.apply(tool, map)); }
   renderCats(); renderFlyout();
 }));
 document.addEventListener('mousedown', (e) => { if (flyLayer && !e.target.closest('.tools')) { flyLayer = null; renderCats(); renderFlyout(); } });
 
-/* ================= Barra lateral ================= */
-const sbOpen = () => !document.body.classList.contains('sb-closed');
-function setSidebar(open) {
-  document.body.classList.toggle('sb-closed', !open);
-  $('#sb-toggle').dataset.tip = open ? 'Recolher' : 'Abrir barra lateral';
-  if (open) { chat.clearUnread(); chat.scrollEnd(); }
-}
-$('.rail-btn[data-tab="chat"]').onclick = () => setSidebar(!sbOpen());
-$('#sb-toggle').onclick = () => setSidebar(!sbOpen());
-
-/* ================= Chat ================= */
+/* ================= Chat (sempre visível) ================= */
+const sbOpen = () => true;
 const chat = HidroChatUI.create({
   isVisible: sbOpen,
-  onUnread: (n) => { $('#chat-badge').hidden = !n; $('#chat-badge').textContent = n > 9 ? '9+' : n; },
-  online: () => socket.connected,
+  onUnread: () => {},
+  online: () => socket.connected && joined && !!me,
+  allowLocal: false,
   myId: () => socket.id,
   players: () => players,
   emit: (payload) => socket.emit('chat', payload),
@@ -212,7 +279,7 @@ function renderPlayers() {
   $('#players-count').textContent = players.length;
   $('#players').innerHTML = players.map((p) => HidroChatUI.playerItem(p, socket.id)).join('');
   if (chat.mode === 'private') chat.refreshRecipients();
-  if (!$('#setup').hidden) renderChars();
+  if (me && !$('#setup').hidden) renderChars();
 }
 $('#pl-toggle').onclick = () => $('#players-box').classList.toggle('closed');
 socket.on('players', (list) => {
@@ -220,7 +287,8 @@ socket.on('players', (list) => {
   const mine = list.find((p) => p.id === socket.id);
   if (mine) me = mine;
   renderPlayers();
-  map.refresh(); // cores e "meus tokens" podem ter mudado
+  map.refresh();
+  syncSound();
 });
 let frames = 0, fpsT = performance.now();
 (function tick(now) {
@@ -269,7 +337,7 @@ function renderChars() {
       <span class="char-txt"><b>${esc(name)}</b><small>${holder ? `com ${esc(holder.player || holder.name)}` : esc(sub || '')}</small></span>
       <span class="char-check"></span>
     </button>`;
-  $('#char-list').innerHTML = (characters.length ? characters.map((c) => item(c.id, c.name, c.subtitle, taken.get(c.id))).join('') : '<p class="char-empty">O mestre ainda não criou personagens.</p>')
+  $('#char-list').innerHTML = (characters.length ? characters.map((c) => item(c.id, c.name, c.subtitle, taken.get(c.id))).join('') : '<p class="char-empty">O mestre ainda não liberou nenhuma ficha para você.</p>')
     + '<div class="char-sep"></div>' + item('', 'Espectador', 'só assistir');
   $$('#char-list .char:not([disabled])').forEach((b) => (b.onclick = () => { pick.character = b.dataset.id; $('#setup-error').hidden = true; renderChars(); }));
   renderPreview();
@@ -291,12 +359,46 @@ $('#setup-ok').onclick = () => {
   if (pick.character === undefined) { $('#setup-error').textContent = 'Escolha um personagem (ou Espectador).'; $('#setup-error').hidden = false; return; }
   socket.emit('player:setup', { character: pick.character, color: pick.color }, (res) => {
     if (!res.ok) { $('#setup-error').textContent = res.error; $('#setup-error').hidden = false; return; }
+    const changed = (me && me.characterId) !== res.you.characterId;
     me = res.you;
+    if (changed) { HidroSheet.closeAll(); if (me.characterId) openMySheet(); }
     store.set(key('setup'), { character: pick.character, color: pick.color });
+    if (joinData) { joinData.character = pick.character; joinData.color = pick.color; }
     $('#setup').hidden = true;
   });
 };
 $('#setup-cancel').onclick = () => ($('#setup').hidden = true);
+
+/* ================= Minha ficha ================= */
+// O jogador vê e edita a ficha que está usando; o mestre vê as mudanças na hora.
+function openMySheet(toggle) {
+  if (!joined) return;
+  if (toggle && HidroSheet.openIds.length) return HidroSheet.closeAll();
+  socket.emit('sheet:mine', null, (res) => {
+    if (!res || !res.ok) return;
+    if (!res.character) return note('Escolha uma ficha para jogar (Esc → Personagem e cor).');
+    HidroSheet.open({
+      character: res.character, template: res.sheet, gm: false, editable: true,
+      assetUrl: assetSrc,
+      onRoll: ({ formula, label, shift }) => chat.post(`/r ${formula} ${label}`.trim(), undefined, shift ? 'gm' : undefined),
+      onError: (m) => note('Ficha: ' + m),
+      onChange: (c) => socket.emit('sheet:update', { character: c }, (r) => { if (r && !r.ok) note(r.error || 'Não consegui salvar a ficha'); }),
+      onClose: () => $('#my-sheet').classList.remove('active'),
+    });
+    $('#my-sheet').classList.add('active');
+  });
+}
+$('#my-sheet').onclick = () => openMySheet(true);
+// o mestre mudou a ficha (ou o modelo, ou tirou a ficha de você)
+socket.on('sheet', ({ sheet, character }) => {
+  const open = HidroSheet.openIds[0];
+  const w = open && HidroSheet.get(open);
+  if (!w) return;
+  if (!character || character.id !== open) { w.close(); if (!character) note('O mestre tirou essa ficha de você'); return; }
+  w.update(character, sheet);
+});
+// fichas liberadas para você mudaram
+socket.on('characters', (list) => { characters = list; if (!$('#setup').hidden) renderChars(); });
 
 /* ================= Esc ================= */
 const escOpen = () => !$('#esc-menu').hidden;
@@ -342,9 +444,28 @@ function enterTable(res) {
   requestAnimationFrame(() => map.fit());
 }
 socket.on('scene', setScene);
+// o que um gatilho revelou para você (imagem, cartão do mestre ou efeito sonoro)
+socket.on('reveal', (e) => HidroReveal.show(e, { asset: assetSrc, viewer: me ? me.name : '' }));
 socket.on('ping', (p) => map.showPing(p.x, p.y, p.color, p.name));
-socket.on('token', ({ id, x, y }) => map.moveToken(id, x, y));
-socket.on('server:closing', () => chat.add({ system: true, text: 'O mestre fechou a mesa.' }));
-socket.on('disconnect', () => { if (!$('#table').hidden) chat.add({ system: true, text: 'Conexão perdida com a mesa.' }); });
+socket.on('token', ({ id, x, y }) => { map.moveToken(id, x, y); syncSound(); });
+socket.on('server:closing', () => { sound.stopAll(); chat.add({ system: true, text: 'O mestre fechou a mesa.' }); });
+socket.on('server:error', (data) => note(data.text));
+socket.on('disconnect', (reason) => {
+  joining = false;
+  $('#setup').hidden = true;
+  me = null;
+  players = [];
+  renderPlayers();
+  map.refresh();
+  if (reason === 'io server disconnect') {
+    joined = false;
+    $('#table').hidden = true;
+    landing.hidden = false;
+    const err = $('.pp-error', landing);
+    if (err) { err.textContent = 'Sua sessão foi aberta em outra conexão. Feche a outra aba e tente entrar novamente.'; err.hidden = false; }
+    return;
+  }
+  if (!$('#table').hidden) chat.add({ system: true, text: 'Conexão perdida. Aguardando reconexão…' });
+});
 
 boot();

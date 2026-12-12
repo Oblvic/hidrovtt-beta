@@ -4,10 +4,20 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
+let beforeClose = null;
+ipcRenderer.on('app:prepare-close', async () => {
+  try {
+    if (beforeClose) await beforeClose();
+    ipcRenderer.send('app:ready-close');
+  } catch (error) {
+    ipcRenderer.send('app:close-error', String(error.message || error));
+  }
+});
 
 if (location.protocol === 'file:') {
   contextBridge.exposeInMainWorld('hidro', {
     isDesktop: true,
+    beforeClose: (handler) => { if (typeof handler === 'function') beforeClose = handler; },
     worlds: {
       list: call('worlds:list'),
       summary: call('worlds:summary'),
@@ -29,6 +39,8 @@ if (location.protocol === 'file:') {
     },
     net: { addresses: call('net:addresses') },
     table: { load: call('table:load'), save: call('table:save') },
+    // fichas, NPCs, itens, habilidades, modelo da ficha e jogadores cadastrados
+    comp: { save: call('comp:save'), remove: call('comp:delete'), saveSheet: call('sheet:save'), players: call('players:list'), addPlayer: call('players:add'), removePlayer: call('players:remove') },
     assets: { list: call('assets:list'), add: call('assets:add'), remove: call('assets:delete') },
     config: { get: call('config:get'), set: call('config:set') },
     info: call('app:info'),

@@ -3,11 +3,15 @@
 // Também roda sozinho (backend/standalone.js) para hospedar num VPS/site.
 const path = require('path');
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 const { Server } = require('socket.io');
 const { listAddresses } = require('./network');
 const storage = require('./storage');
 const dice = require('../frontend/shared/dice');
+const { ownsToken } = require('../frontend/shared/identity');
+const vision = require('../frontend/shared/vision');
+const triggers = require('../frontend/shared/triggers');
 
 // Cores que os jogadores podem escolher (a primeira livre é sugerida)
 const PLAYER_COLORS = ['#e24b4b', '#f08a24', '#f2c94c', '#4cc76a', '#2fb5c9', '#4c7df0', '#9b6cf0', '#e05cb5'];
@@ -16,8 +20,14 @@ const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
 const ROOT = path.resolve(__dirname, '..');
 
-// Tokens de um jogador: os do personagem dele e os marcados com o nome dele
-const ownsToken = (rec, t) => !!rec && !!t.owner && (t.owner === rec.characterId || t.owner === `p:${rec.player}`);
+const ROOM = 'authenticated';
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const tokenHash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const sameSecret = (a, b) => typeof a === 'string' && typeof b === 'string' &&
+  crypto.timingSafeEqual(Buffer.from(tokenHash(a), 'hex'), Buffer.from(tokenHash(b), 'hex'));
+const publicPlayer = ({ _sig, ...player }) => player;
+// dono das anotações de um jogador (fixo, mesmo trocando de personagem)
+const HidroIdentityOwner = (p) => (p && p.playerId ? `u:${p.playerId}` : '');
 const inside = (a, t) => t.x >= a.x && t.x <= a.x + a.w && t.y >= a.y && t.y <= a.y + a.h;
 
 // O que cada jogador recebe da cena: sem camadas só do mestre ou escondidas.
@@ -30,10 +40,26 @@ function playerScene(sc, rec) {
   const layers = (sc.layers || [])
     .filter((l) => !l.hidden && !l.gmOnly && (!l.trigger || (l.trigger.active && mine.some((t) => inside(l.trigger, t)))))
     .map((l) => ({ ...l, trigger: l.trigger && l.trigger.clip ? { x: l.trigger.x, y: l.trigger.y, w: l.trigger.w, h: l.trigger.h, active: true, clip: true } : null }));
-  return { ...sc, layers };
+  // Porta secreta fechada chega ao jogador como parede comum.
+  // Parede temporária: parece parede comum até ser vista; depois de vista, não existe mais para o jogador.
+  const walls = (sc.walls || []).filter((w) => !(w.kind === 'temp' && w.seen)).map((w) => {
+    if (w.kind === 'wall' || w.kind === 'translucent') return w;
+    if (w.kind === 'temp') return { id: w.id, kind: 'wall', x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 };
+    if (w.kind === 'door' && w.secret && !w.open) return { id: w.id, kind: 'wall', x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 };
+    const { secret, fill, links, ...opening } = w; // o jogador não precisa saber o que a porta substituiu
+    return opening;
+  });
+  const objects = (sc.objects || []).filter((o) => !o.gmOnly);
+  const sounds = (sc.sounds || []).filter((x) => x.playing);
+  // Gatilhos: o jogador só recebe os visíveis (para desenhar o ícone), sem as ações nem o conteúdo
+  const trigs = (sc.triggers || []).filter((t) => t.visible && t.on && !(t.repeat === 'once' && t.used))
+    .map(({ id, x, y, w, h, when, icon, label }) => ({ id, x, y, w, h, when, icon, label, visible: true }));
+  const drawings = (sc.drawings || []).filter((d) => !d.gmOnly);
+  return { ...sc, layers, walls, objects, sounds, triggers: trigs, drawings };
 }
 // "Assinatura" do que o jogador vê, para só reenviar a cena quando mudar
-const sceneSig = (sc) => (sc ? `${sc.id}|${(sc.layers || []).map((l) => l.id).join(',')}` : '');
+const sceneSig = (sc) => (sc ? JSON.stringify([sc.id, (sc.layers || []).map((l) => l.id), sc.walls, sc.objects, sc.sounds, sc.lights, sc.templates, sc.drawings, sc.fog && [sc.fog.enabled, sc.fog.mode, sc.fog.time, sc.fog.nightBase, sc.fog.duskBase]]) : '');
+const usesAsset = (sc, file) => !!sc && ([...(sc.layers || []), ...(sc.objects || []), ...(sc.sounds || [])].some((x) => x.asset === file) || (sc.tokens || []).some((t) => t.img === file));
 
 class HostServer {
   constructor() {
@@ -46,6 +72,9 @@ class HostServer {
     this.scene = null;        // cena que os jogadores estão vendo
     this.spectators = 0;
     this.startedAt = null;
+    this.gmKey = null;
+    this.assetTokens = new Map();
+    this.stopping = false;
   }
 
   get running() {
@@ -58,13 +87,14 @@ class HostServer {
       port: this.port,
       world: this.world ? { id: this.world.id, name: this.world.name } : null,
       hasPassword: !!this.password,
-      players: [...this.players.values()],
+      players: [...this.players.values()].map(publicPlayer),
+      gmKey: this.gmKey, // status só é exposto pelo IPC local, nunca por /api/status
       addresses: listAddresses(),
       startedAt: this.startedAt,
     };
   }
 
-  start({ port = 30000, worldId, password = '' } = {}) {
+  start({ port = 30000, worldId, password = '', gmKey } = {}) {
     if (this.running) return Promise.reject(new Error('O servidor já está rodando.'));
     const world = storage.getWorld(worldId);
     if (!world) return Promise.reject(new Error('Escolha uma campanha para hostear.'));
@@ -78,9 +108,15 @@ class HostServer {
     app.use('/shared', express.static(path.join(ROOT, 'frontend', 'shared')));
     // imagens das cenas (mapas, sobreposições)
     app.get('/campaign/asset/:file', (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const session = typeof req.query.session === 'string' && [...this.assetTokens].find(([, token]) => sameSecret(token, req.query.session));
+      const player = session && this.players.get(session[0]);
+      if (!player) return res.sendStatus(401);
+      const visible = playerScene(this.scene, player);
+      // também vale o que um gatilho já mostrou para este jogador (imagem, efeito sonoro, imagem do cartão)
+      if (player.role !== 'Mestre' && !usesAsset(visible, req.params.file) && !(player.granted && player.granted.has(req.params.file)) && !this._sheetUses(player, req.params.file)) return res.sendStatus(403);
       const full = this.world && storage.assetPath(this.world.id, req.params.file);
       if (!full) return res.status(404).end();
-      res.set('Cache-Control', 'max-age=3600');
       res.sendFile(full);
     });
     // a mesa do jogador usa o mesmo visual da mesa do mestre
@@ -102,6 +138,7 @@ class HostServer {
       const w = this.world;
       res.json({
         campaign: w && {
+          id: w.id,
           name: w.name,
           system: w.system,
           blocks: w.blocks.map((b, i) =>
@@ -111,7 +148,8 @@ class HostServer {
           hasBackground: !!storage.mediaPath(w, 'background'),
           hasFont: !!storage.mediaPath(w, 'font'),
           playerPage: { theme: w.playerPage.theme, layout: w.playerPage.layout, show: w.playerPage.show },
-          characters: w.characters.map((c) => ({ id: c.id, name: c.name, subtitle: c.subtitle || '' })),
+          // vitrine da página de entrada: só fichas de jogador (NPCs são segredo do mestre)
+          characters: w.characters.filter((c) => c.kind !== 'npc').map((c) => ({ id: c.id, name: c.name, subtitle: c.subtitle || '', color: c.color })),
         },
         hasPassword: !!this.password,
         players: this.players.size,
@@ -137,8 +175,11 @@ class HostServer {
         this.io = io;
         this.port = port;
         this.world = storage.touchWorld(world.id) || world;
-        this.scene = this.world.scenes.find((sc) => sc.id === (this.world.startScene || this.world.activeScene)) || this.world.scenes[0] || null;
+        this.scene = this.world.scenes.find((sc) => sc.id === (this.world.startScene || this.world.activeScene)) || null;
+        if (this.scene && this.world.activeScene !== this.scene.id) this.world = storage.saveScene(this.world.id, this.scene);
         this.password = String(password || '');
+        this.gmKey = typeof gmKey === 'string' && gmKey.length >= 32 ? gmKey : crypto.randomBytes(32).toString('hex');
+        this.stopping = false;
         this.startedAt = new Date().toISOString();
         resolve(this.status());
       });
@@ -147,75 +188,146 @@ class HostServer {
 
   // Relê a campanha do disco (depois de editar com a mesa aberta)
   reloadWorld() {
-    if (this.world) this.world = storage.getWorld(this.world.id) || this.world;
+    if (this.world) {
+      this.world = storage.getWorld(this.world.id) || this.world;
+      this.scene = this.world.scenes.find((s) => s.id === this.world.activeScene) || null;
+      this._sendScenes(true);
+    }
   }
 
   stop() {
+    if (this._stopPromise) return this._stopPromise;
     if (!this.running) return Promise.resolve(this.status());
-    return new Promise((resolve) => {
-      this.io.emit('server:closing');
-      this.io.close();
-      this.httpServer.close(() => resolve(this.status()));
-      this.httpServer = null;
-      this.io = null;
-      this.port = null;
-      this.world = null;
-      this.password = '';
-      this.players.clear();
-      this.scene = null;
-      this.spectators = 0;
-      this.startedAt = null;
-    });
+    this._stopPromise = new Promise((resolve) => {
+      this.stopping = true;
+      this.io.to(ROOM).emit('server:closing');
+      this.io.close(() => {
+        this.httpServer = null;
+        this.io = null;
+        this.port = null;
+        this.world = null;
+        this.password = '';
+        this.gmKey = null;
+        this.players.clear();
+        this.assetTokens.clear();
+        this.scene = null;
+        this.spectators = 0;
+        this.startedAt = null;
+        resolve(this.status());
+      });
+    }).finally(() => { this._stopPromise = null; });
+    return this._stopPromise;
   }
 
   _wireSockets(io) {
     io.on('connection', (socket) => {
+      // JSON malformado e falhas de disco não podem derrubar o processo.
+      const on = (event, handler, { object = true, nullable = false } = {}) => {
+        socket.on(event, (data, ack) => {
+          const reply = typeof ack === 'function' ? ack : () => {};
+          if (object && !isObject(data) && !(nullable && data === null)) return reply({ ok: false, error: 'Dados inválidos.' });
+          try { handler(data, reply); }
+          catch (error) {
+            console.error(`[${event}]`, error.message);
+            reply({ ok: false, error: 'Não foi possível concluir a operação. Verifique o armazenamento da campanha.' });
+            socket.emit('server:error', { text: 'Não foi possível concluir a operação. Verifique o armazenamento da campanha.' });
+          }
+        });
+      };
       // Entrada em dois passos: o jogador entra com o nome dele (e a senha) e depois,
       // na janelinha da mesa, vincula um personagem e escolhe a cor ('player:setup').
-      // Quem abre a mesa pelo próprio PC do host entra como Mestre.
-      socket.on('player:join', ({ password, name, character, color } = {}, ack) => {
-        const reply = typeof ack === 'function' ? ack : () => {};
-        if (this.players.has(socket.id)) return reply({ ok: true, world: this.world.name, you: this.players.get(socket.id), scene: playerScene(this.scene, this.players.get(socket.id)) });
-        const addr = socket.handshake.address || '';
-        const isGM = (addr.includes('127.0.0.1') || addr === '::1') && !this._hasGM();
-        // a senha vale para quem vem de fora; o mestre no próprio PC entra direto
+      // Só a chave privada entregue pelo IPC local autoriza o mestre.
+      on('player:join', ({ password, name, character, color, sessionToken, gmKey, resume }, reply) => {
+        if (!this.world || this.stopping) return reply({ ok: false, error: 'A mesa está fechando.' });
+        if (this.players.has(socket.id)) return this._replyJoin(socket, reply);
+        const isGM = sameSecret(gmKey, this.gmKey);
+        if (gmKey && !isGM) return reply({ ok: false, error: 'Chave do mestre inválida.' });
+        if (isGM) {
+          // A chave prova a identidade mesmo se a conexão antiga ainda não expirou.
+          for (const [id, p] of this.players) if (p.role === 'Mestre') io.sockets.sockets.get(id)?.disconnect(true);
+        }
         if (this.password && !isGM && password !== this.password) return reply({ ok: false, error: 'Senha incorreta.' });
-        const playerName = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        let playerName = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 24) : '';
         if (!isGM && !playerName) return reply({ ok: false, error: 'Digite o seu nome.' });
-
+        let account = null;
+        if (!isGM) {
+          if (sessionToken !== undefined && (typeof sessionToken !== 'string' || !/^[a-f0-9]{64}$/.test(sessionToken))) return reply({ ok: false, error: 'Credencial inválida.' });
+          const accounts = storage.getPlayers(this.world.id);
+          account = sessionToken && accounts.find((p) => sameSecret(p.tokenHash, tokenHash(sessionToken)));
+          if (sessionToken && !account) return reply({ ok: false, error: 'Credencial inválida. Use outro nome para uma nova entrada.', resetCredential: true });
+          if (!account) {
+            const same = accounts.find((p) => p.name.toLocaleLowerCase('pt-BR') === playerName.toLocaleLowerCase('pt-BR'));
+            if (same && same.tokenHash) return reply({ ok: false, error: 'Esse nome já está cadastrado. Use o navegador original ou escolha outro nome.' });
+            sessionToken = crypto.randomBytes(32).toString('hex');
+            if (same) { // conta cadastrada pelo mestre: quem entra primeiro com esse nome fica com ela
+              account = same;
+              storage.claimPlayer(this.world.id, same.id, tokenHash(sessionToken));
+            } else {
+              account = { id: crypto.randomUUID(), name: playerName, tokenHash: tokenHash(sessionToken) };
+              storage.addPlayer(this.world.id, account);
+            }
+          }
+          playerName = account.name;
+          const previous = [...this.players].find(([, p]) => p.playerId === account.id);
+          if (previous) {
+            if (resume !== true) return reply({ ok: false, error: 'Você já está conectado em outra aba.' });
+            io.sockets.sockets.get(previous[0])?.disconnect(true);
+          }
+        }
         const rec = isGM
-          ? { name: 'Mestre', player: null, role: 'Mestre', color: GM_COLOR, character: null, characterId: null, pending: false }
-          : { name: playerName, player: playerName, role: 'Espectador', color: isColor(color) ? color : this._freeColor(), character: null, characterId: null, pending: true };
+          ? { name: 'Mestre', player: null, playerId: null, role: 'Mestre', color: GM_COLOR, character: null, characterId: null, pending: false }
+          : { name: playerName, player: playerName, playerId: account.id, role: 'Espectador', color: isColor(color) ? color : this._freeColor(), character: null, characterId: null, pending: true };
         this.players.set(socket.id, rec);
+        this.assetTokens.set(socket.id, crypto.randomBytes(32).toString('hex'));
+        socket.join(ROOM);
         // se já veio com personagem/cor (escolha lembrada da última vez), tenta aplicar direto
         let setupError = null;
         if (!isGM && character !== undefined && character !== null) setupError = this._applySetup(socket.id, { character, color });
-        const invite = isGM ? { port: this.port, addresses: listAddresses() } : null;
         rec._sig = sceneSig(playerScene(this.scene, rec));
-        reply({ ok: true, world: this.world.name, you: rec, invite, scene: playerScene(this.scene, rec), characters: this.world.characters, setupError });
+        this._replyJoin(socket, reply, { sessionToken: isGM ? undefined : sessionToken, setupError });
         this._emitPlayers();
-        io.emit('chat', { system: true, text: `${playerName || 'Mestre'} entrou na mesa.` });
+        io.to(ROOM).emit('chat', { system: true, text: `${playerName || 'Mestre'} entrou na mesa.` });
       });
 
       // Vincular personagem ('' = espectador) e escolher a cor
-      socket.on('player:setup', (data = {}, ack) => {
-        const reply = typeof ack === 'function' ? ack : () => {};
+      on('player:setup', (data, reply) => {
         const p = this.players.get(socket.id);
         if (!p || p.role === 'Mestre') return reply({ ok: false, error: 'Entre na mesa primeiro.' });
         const before = p.character;
         const error = this._applySetup(socket.id, data);
         if (error) return reply({ ok: false, error });
-        reply({ ok: true, you: p });
+        reply({ ok: true, you: publicPlayer(p) });
         this._emitPlayers();
         this._sendScenes(false); // trocou de personagem: pode ver outras camadas
-        if (p.character && p.character !== before) io.emit('chat', { system: true, text: `${p.player} assumiu ${p.character}.` });
+        if (p.character && p.character !== before) io.to(ROOM).emit('chat', { system: true, text: `${p.player} assumiu ${p.character}.` });
+      });
+
+      // Ficha do jogador: ele vê e edita só a ficha que está usando
+      on('sheet:mine', (_, reply) => {
+        const p = this.players.get(socket.id);
+        if (!p) return reply({ ok: false });
+        reply({ ok: true, ...this._sheetFor(p) });
+      }, { object: false });
+      on('sheet:update', ({ character }, reply) => {
+        const p = this.players.get(socket.id);
+        if (!p || p.role === 'Mestre' || !isObject(character)) return reply({ ok: false, error: 'Dados inválidos.' });
+        const cur = p.characterId && this.world.characters.find((c) => c.id === p.characterId);
+        if (!cur || character.id !== cur.id) return reply({ ok: false, error: 'Você só pode editar a sua ficha.' });
+        // o que o jogador não muda: quem pode escolher, tipo e notas do mestre
+        const saved = storage.saveComp(this.world.id, 'character', { ...character, id: cur.id, kind: cur.kind, players: cur.players, gmNotes: cur.gmNotes, portrait: cur.portrait });
+        this.world = storage.getWorld(this.world.id) || this.world;
+        if (saved.name !== p.character) { p.character = saved.name; p.name = saved.name; this._emitPlayers(); }
+        for (const [sid, q] of this.players) if (q.role === 'Mestre') io.to(sid).emit('gm:character', saved);
+        // outra aba/janela do mesmo personagem? (não acontece: um personagem por jogador) — devolve a versão limpa
+        const { gmNotes, players, ...mine } = saved;
+        reply({ ok: true, character: mine });
       });
 
       // Mensagem ou rolagem ("/r 1d20+5"); a rolagem é feita aqui, no servidor.
       // Aceita texto puro (público) ou { text, mode: 'public'|'private'|'gm', to: id do destinatário }.
-      socket.on('chat', (data) => {
+      on('chat', (data) => {
         const p = this.players.get(socket.id);
-        const text = typeof data === 'string' ? data : data && typeof data.text === 'string' ? data.text : '';
+        const text = (typeof data === 'string' ? data : data && typeof data.text === 'string' ? data.text : '').slice(0, 500);
         // imagem opcional: só PNG/JPEG/WEBP/GIF em base64, até ~3 MB
         const image = data && typeof data.image === 'string' && data.image.length < 3.2e6 && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(data.image) ? data.image : null;
         if (!p || (!text.trim() && !image)) return;
@@ -227,7 +339,7 @@ class HostServer {
         if (target) msg.toName = target.name;
         // quem recebe: todos; só o destinatário; ou só os mestres (sempre incluindo quem mandou)
         const send = (m) => {
-          if (mode === 'public') return io.emit('chat', m);
+          if (mode === 'public') return io.to(ROOM).emit('chat', m);
           const ids = new Set([socket.id]);
           if (target) ids.add(data.to);
           if (mode === 'gm') for (const [id, q] of this.players) if (q.role === 'Mestre') ids.add(id);
@@ -242,45 +354,147 @@ class HostServer {
         } else {
           send({ ...msg, text: text.trim().slice(0, 500) });
         }
-      });
+      }, { object: false });
 
       // Marcação no mapa: todo mundo vê um pulso na cor de quem marcou
       // medição de latência (ms) da mesa do mestre: só devolve o horário recebido
-      socket.on('latency', (t, ack) => { if (typeof ack === 'function') ack(t); });
-      socket.on('ping', ({ x, y } = {}) => {
+      on('latency', (t, reply) => { if (Number.isFinite(t)) reply(t); }, { object: false });
+      on('ping', ({ x, y }) => {
         const p = this.players.get(socket.id);
         if (!p || !Number.isFinite(x) || !Number.isFinite(y)) return;
-        socket.broadcast.emit('ping', { x, y, color: p.color, name: p.name });
+        socket.to(ROOM).emit('ping', { x, y, color: p.color, name: p.name });
       });
 
       // Só o mestre troca/edita a cena que os jogadores veem
-      socket.on('scene:set', (scene) => {
+      on('scene:set', (scene, reply) => {
         const p = this.players.get(socket.id);
-        if (!p || p.role !== 'Mestre' || !scene) return;
-        this.scene = storage.cleanScene(scene, 0);
+        if (!p || p.role !== 'Mestre') return reply({ ok: false, error: 'Não permitido.' });
+        const clean = scene === null ? null : storage.cleanScene(scene, 0);
+        this.world = storage.saveScene(this.world.id, clean);
+        this.scene = clean;
         this._sendScenes(true);
-      });
+        reply({ ok: true });
+      }, { nullable: true });
 
       // Mover token: o mestre move qualquer um; o jogador só os dele.
       // Todos recebem a posição; quem passou a ver (ou deixou de ver) uma camada recebe a cena de novo.
-      socket.on('token:move', ({ id, x, y } = {}) => {
+      on('token:move', ({ id, x, y }, reply) => {
         const p = this.players.get(socket.id);
         const t = this.scene && (this.scene.tokens || []).find((k) => k.id === id);
-        if (!p || !t || !Number.isFinite(x) || !Number.isFinite(y)) return;
-        if (p.role !== 'Mestre' && !ownsToken(p, t)) return;
-        t.x = Math.round(x); t.y = Math.round(y);
-        io.emit('token', { id: t.id, x: t.x, y: t.y });
+        if (!p || !t || !Number.isFinite(x) || !Number.isFinite(y)) return reply({ ok: false, error: 'Movimento inválido.' });
+        if (p.role !== 'Mestre' && !ownsToken(p, t)) return reply({ ok: false, error: 'Não permitido.' });
+        if (Math.abs(x) > 100000 || Math.abs(y) > 100000) return reply({ ok: false, error: 'Posição fora do limite.' });
+        // Paredes, janelas e portas fechadas barram o jogador (o mestre passa por elas).
+        if (p.role !== 'Mestre' && vision.blocked(this.scene, t, { x, y })) return reply({ ok: false, error: 'Uma parede bloqueia o caminho.', x: t.x, y: t.y });
+        const updated = JSON.parse(JSON.stringify(this.scene));
+        const moved = updated.tokens.find((k) => k.id === t.id);
+        moved.x = Math.round(x); moved.y = Math.round(y);
+        vision.explore(updated);
+        // áreas de gatilho de entrar/sair
+        const fired = triggers.onMove(updated, moved, t, moved, this._actor(p));
+        const results = fired.map((trig) => ({ trig, res: triggers.run(updated, trig, { actor: this._actor(p), token: moved }) }));
+        this.world = storage.saveScene(this.world.id, updated);
+        this.scene = this.world.scenes.find((s) => s.id === updated.id);
+        io.to(ROOM).emit('token', { id: t.id, x: Math.round(x), y: Math.round(y) });
+        reply({ ok: true });
+        if (results.length) this._afterTriggers(results, socket.id, moved);
+        else this._sendScenes(false);
+      });
+
+      // Abrir/fechar porta: o mestre abre qualquer uma; o jogador com token na cena, as que não
+      // estão trancadas (e não vê as secretas fechadas, então também não consegue abri-las).
+      on('door:toggle', ({ id }, reply) => {
+        const p = this.players.get(socket.id);
+        const door = this.scene && (this.scene.walls || []).find((w) => w.id === id && w.kind === 'door');
+        if (!p || !door) return reply({ ok: false, error: 'Porta não encontrada.' });
+        const gm = p.role === 'Mestre';
+        if (!gm && (door.locked || (door.secret && !door.open))) return reply({ ok: false, error: door.locked ? 'A porta está trancada.' : 'Não permitido.' });
+        if (!gm && !(this.scene.tokens || []).some((t) => ownsToken(p, t))) return reply({ ok: false, error: 'Você precisa de um token na cena para mexer nas portas.' });
+        const open = !door.open;
+        const updated = { ...this.scene, walls: this.scene.walls.map((w) => (w === door ? { ...w, open } : w)) };
+        vision.explore(updated);
+        this.world = storage.saveScene(this.world.id, updated);
+        this.scene = this.world.scenes.find((s) => s.id === updated.id);
+        for (const [sid, q] of this.players) if (q.role === 'Mestre') io.to(sid).emit('door', { id, open, by: p.name });
+        this._sendScenes(true);
+        reply({ ok: true, open });
+      });
+
+      // Moldes de área e desenhos dos jogadores (o mestre edita a cena inteira pelo scene:set).
+      // Cada jogador cria os seus e apaga só os seus; o mestre recebe a cena atualizada.
+      const annotList = (kind) => (kind === 'template' ? 'templates' : kind === 'drawing' ? 'drawings' : null);
+      const annotSave = (updated) => {
+        this.world = storage.saveScene(this.world.id, updated);
+        this.scene = this.world.scenes.find((s) => s.id === updated.id);
+        for (const [sid, q] of this.players) if (q.role === 'Mestre') io.to(sid).emit('gm:scene', this.scene);
         this._sendScenes(false);
+      };
+      on('annot:add', ({ kind, item }, reply) => {
+        const p = this.players.get(socket.id);
+        const key = annotList(kind);
+        if (!p || !this.scene || !key || !isObject(item)) return reply({ ok: false, error: 'Dados inválidos.' });
+        const list = this.scene[key] || [];
+        const owner = HidroIdentityOwner(p);
+        if (list.filter((x) => x.owner === owner).length >= (key === 'templates' ? 20 : 150)) return reply({ ok: false, error: 'Você já tem muitos. Apague alguns antes.' });
+        const clean = (key === 'templates' ? storage.cleanTemplate : storage.cleanDrawing)({ ...item, owner, gmOnly: false }, list.length);
+        if (!clean) return reply({ ok: false, error: 'Dados inválidos.' });
+        let n = list.length + 1;
+        while (list.some((x) => x.id === `${key === 'templates' ? 'molde' : 'desenho'}-j${n}`)) n++;
+        clean.id = `${key === 'templates' ? 'molde' : 'desenho'}-j${n}`;
+        annotSave({ ...this.scene, [key]: [...list, clean] });
+        reply({ ok: true, id: clean.id });
+      });
+      on('annot:del', ({ kind, id, all }, reply) => {
+        const p = this.players.get(socket.id);
+        const key = annotList(kind);
+        if (!p || !this.scene || !key) return reply({ ok: false });
+        const owner = HidroIdentityOwner(p);
+        const list = this.scene[key] || [];
+        const keep = list.filter((x) => !(x.owner === owner && (all || x.id === id)));
+        if (keep.length === list.length) return reply({ ok: false, error: 'Só dá para apagar os seus.' });
+        annotSave({ ...this.scene, [key]: keep });
+        reply({ ok: true });
+      });
+
+      // Clique do jogador no mapa: dispara as áreas de gatilho de clique naquele ponto
+      on('area:click', ({ x, y }, reply) => {
+        const p = this.players.get(socket.id);
+        if (!p || !this.scene || !Number.isFinite(x) || !Number.isFinite(y)) return reply({ ok: false });
+        if (p.role === 'Mestre') return reply({ ok: false, error: 'O mestre testa os gatilhos pela mesa.' });
+        const updated = JSON.parse(JSON.stringify(this.scene));
+        const mine = (updated.tokens || []).filter((k) => ownsToken(p, k));
+        const fired = triggers.onClick(updated, { x, y }, this._actor(p), mine);
+        if (!fired.length) return reply({ ok: true, fired: 0 });
+        const results = fired.map((trig) => {
+          // token que ativou: o do jogador mais perto da área (para o teletransporte)
+          const cx = trig.x + trig.w / 2, cy = trig.y + trig.h / 2;
+          const token = [...mine].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0] || null;
+          return { trig, res: triggers.run(updated, trig, { actor: this._actor(p), token }) };
+        });
+        this.world = storage.saveScene(this.world.id, updated);
+        this.scene = this.world.scenes.find((s) => s.id === updated.id);
+        reply({ ok: true, fired: results.length });
+        this._afterTriggers(results, socket.id, null);
       });
 
       socket.on('disconnect', () => {
         const p = this.players.get(socket.id);
         if (!p) return;
         this.players.delete(socket.id);
+        this.assetTokens.delete(socket.id);
+        if (this.stopping) return;
         this._emitPlayers();
-        io.emit('chat', { system: true, text: `${p.name} saiu da mesa.` });
+        io.to(ROOM).emit('chat', { system: true, text: `${p.name} saiu da mesa.` });
       });
     });
+  }
+
+  _replyJoin(socket, reply, extra = {}) {
+    const rec = this.players.get(socket.id);
+    reply({ ok: true, world: this.world.name, you: publicPlayer(rec),
+      invite: rec.role === 'Mestre' ? { port: this.port, addresses: listAddresses() } : null,
+      scene: playerScene(this.scene, rec), characters: this._charactersFor(rec),
+      assetToken: this.assetTokens.get(socket.id), ...extra });
   }
 
   // Manda a cena para cada jogador (filtrada para ele). force = mesmo que nada tenha mudado.
@@ -296,6 +510,39 @@ class HostServer {
     }
   }
 
+  _actor(p) {
+    return p && p.role === 'Mestre' ? { gm: true } : { playerId: p && p.playerId };
+  }
+
+  // Depois que gatilhos dispararam: entrega imagens/cartões/efeitos/mensagens a quem deve ver,
+  // libera as imagens só para quem recebeu, move tokens teletransportados e atualiza todo mundo.
+  _afterTriggers(results, activatorId, token) {
+    const io = this.io;
+    if (!io) return;
+    const gms = [...this.players].filter(([, q]) => q.role === 'Mestre').map(([id]) => id);
+    const owners = token ? [...this.players].filter(([, q]) => ownsToken(q, token)).map(([id]) => id) : [];
+    const self = [...new Set([activatorId, ...owners])].filter((id) => this.players.has(id) && !gms.includes(id));
+    const by = (this.players.get(activatorId) || {}).name || 'Alguém';
+    for (const { trig, res } of results) {
+      for (const m of res.moved) io.to(ROOM).emit('token', m);
+      for (const e of res.effects) {
+        const to = e.audience === 'all' ? [...this.players.keys()] : e.audience === 'gm' ? gms : self;
+        if (e.type === 'chat') { for (const id of new Set([...to, ...(e.audience === 'self' ? gms : [])])) io.to(id).emit('chat', { system: true, text: e.text }); continue; }
+        const files = triggers.effectAssets(e);
+        for (const id of to) {
+          const rec = this.players.get(id);
+          if (!rec) continue;
+          if (!rec.granted) rec.granted = new Set();
+          files.forEach((f) => rec.granted.add(f));
+          io.to(id).emit('reveal', { ...e, from: trig.name });
+        }
+      }
+      for (const id of gms) io.to(id).emit('trigger', { id: trig.id, name: trig.name, by });
+    }
+    for (const id of gms) io.to(id).emit('gm:scene', this.scene);
+    this._sendScenes(true);
+  }
+
   _freeColor() {
     const used = new Set([...this.players.values()].map((p) => p.color));
     return PLAYER_COLORS.find((c) => !used.has(c)) || PLAYER_COLORS[Math.floor(Math.random() * PLAYER_COLORS.length)];
@@ -307,6 +554,7 @@ class HostServer {
     if (character !== undefined) {
       const chosen = character ? this.world.characters.find((c) => c.id === character) : null;
       if (character && !chosen) return 'Esse personagem não existe mais.';
+      if (chosen && !(chosen.players || []).includes(p.playerId)) return `O mestre ainda não liberou ${chosen.name} para você.`;
       const holder = chosen && [...this.players].find(([oid, q]) => oid !== id && q.characterId === chosen.id);
       if (holder) return `${chosen.name} já está com ${holder[1].player || holder[1].name}.`;
       p.character = chosen ? chosen.name : null;
@@ -319,9 +567,47 @@ class HostServer {
     return null;
   }
 
+  // fichas que este jogador pode escolher (o mestre libera na aba Fichas e Jogadores)
+  _charactersFor(rec) {
+    if (!rec || !this.world) return [];
+    if (rec.role === 'Mestre') return this.world.characters.map((c) => ({ id: c.id, name: c.name, subtitle: c.subtitle || '', color: c.color, kind: c.kind }));
+    return this.world.characters.filter((c) => (c.players || []).includes(rec.playerId)).map((c) => ({ id: c.id, name: c.name, subtitle: c.subtitle || '', color: c.color }));
+  }
+  // retrato e ícones (imagem) da ficha que o jogador está usando
+  _sheetUses(rec, file) {
+    const c = rec && rec.characterId && this.world && this.world.characters.find((x) => x.id === rec.characterId);
+    if (!c) return false;
+    return c.portrait === file || [...(c.items || []), ...(c.abilities || [])].some((e) => e.icon === 'img:' + file);
+  }
+  // o que o jogador vê da ficha dele (sem as notas do mestre e sem a lista de quem pode escolher)
+  _sheetFor(rec) {
+    const c = rec && rec.characterId && this.world.characters.find((x) => x.id === rec.characterId);
+    if (!c) return { sheet: this.world.sheet, character: null };
+    const { gmNotes, players, ...mine } = c;
+    return { sheet: this.world.sheet, character: mine };
+  }
+  // o mestre mudou fichas/itens/habilidades/modelo pela mesa (IPC): avisa quem precisa saber
+  compChanged(kind) {
+    if (!this.world || !this.io) return;
+    this.world = storage.getWorld(this.world.id) || this.world;
+    for (const [id, rec] of this.players) {
+      if (rec.role === 'Mestre') continue;
+      if (kind === 'character' || kind === 'sheet') {
+        // ficha apagada ou desliberada: o jogador volta a espectador
+        const c = rec.characterId && this.world.characters.find((x) => x.id === rec.characterId);
+        if (rec.characterId && (!c || !(c.players || []).includes(rec.playerId))) {
+          rec.character = null; rec.characterId = null; rec.role = 'Espectador'; rec.name = rec.player;
+        } else if (c) { rec.character = c.name; rec.name = c.name; }
+        this.io.to(id).emit('characters', this._charactersFor(rec));
+        this.io.to(id).emit('sheet', this._sheetFor(rec));
+      }
+    }
+    if (kind === 'character') this._emitPlayers();
+  }
+
   // lista de jogadores com o id da conexão (usado para mensagens privadas)
   _emitPlayers() {
-    if (this.io) this.io.emit('players', [...this.players].map(([id, { _sig, ...p }]) => ({ id, ...p })));
+    if (this.io) this.io.to(ROOM).emit('players', [...this.players].map(([id, p]) => ({ id, ...publicPlayer(p) })));
   }
 
   _hasGM() {

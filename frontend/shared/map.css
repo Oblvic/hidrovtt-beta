@@ -37,10 +37,22 @@
 .hm-layer { position: absolute; max-width: none; user-select: none; -webkit-user-drag: none; image-rendering: auto; }
 .hm-lw.off { display: none; }
 .hm-gm .hm-lw.off { display: block; opacity: 0.22; } /* o mestre vê esmaecida a camada desligada */
+/* ordem: camadas < grade < objetos < gatilhos < névoa < tokens < paredes < portas/sons < seleção < desenho < marcações */
 .hm-grid { z-index: 1; }
-.hm-grid.preview { z-index: 4; }
-.hm-triggers, .hm-sel, .hm-overlay, .hm-pings { z-index: 3; }
-.hm-pings { z-index: 5; }
+.hm-objects { z-index: 2; }
+.hm-triggers { z-index: 3; }
+.hm-fog { z-index: 4; }
+.hm-lights { z-index: 3; position: absolute; inset: 0; pointer-events: none; }
+.hm-annot { z-index: 5; } /* moldes e desenhos: acima da névoa (todos veem), abaixo dos tokens */
+.hm-tokens { z-index: 5; } /* acima da névoa: o jogador só recebe visíveis os que enxerga; o arrastado nunca some */
+.hm-grid.preview { z-index: 6; }
+.hm-walls { z-index: 7; }
+.hm-areas { z-index: 7; }
+.hm-marks { z-index: 8; }
+.hm-sel { z-index: 9; }
+.hm-msel { z-index: 9; }
+.hm-overlay { z-index: 10; }
+.hm-pings { z-index: 11; }
 
 /* áreas de gatilho (só o mestre vê) */
 .hm-triggers { position: absolute; inset: 0; pointer-events: none; }
@@ -68,7 +80,7 @@
 .hm[data-tool="trigger"] { cursor: crosshair; }
 
 /* tokens */
-.hm-tokens { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.hm-tokens { position: absolute; inset: 0; pointer-events: none; }
 .hm-tok { position: absolute; display: grid; place-items: center; border-radius: 50%; pointer-events: auto; cursor: default;
   background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 55%, #fff) 0, var(--c) 45%, color-mix(in srgb, var(--c) 55%, #000) 100%);
   box-shadow: 0 0 0 calc(3px / var(--hm-z, 1)) rgba(10, 14, 22, 0.9), 0 0 0 calc(5px / var(--hm-z, 1)) var(--c), 0 calc(4px / var(--hm-z, 1)) calc(14px / var(--hm-z, 1)) rgba(0, 0, 0, 0.6);
@@ -79,3 +91,153 @@
   background: rgba(8, 14, 24, 0.85); border-radius: calc(99px / var(--hm-z, 1)); pointer-events: none; }
 .hm-tok.mine { cursor: grab; }
 .hm-tok.dragging { cursor: grabbing; transition: none; z-index: 2; filter: brightness(1.15); }
+
+.hm-tok.fogged { visibility: hidden; }
+.hm-tok.blocked { filter: grayscale(0.6) brightness(0.8); box-shadow: 0 0 0 calc(3px / var(--hm-z, 1)) rgba(10, 14, 22, 0.9), 0 0 0 calc(5px / var(--hm-z, 1)) #ff6b5e, 0 0 calc(18px / var(--hm-z, 1)) #ff6b5e; }
+/* token com visão (só o mestre vê o olhinho) */
+.hm-eye { position: absolute; right: -6%; top: -6%; width: 34%; height: 34%; border-radius: 50%; background: #0d1422 center / 70% no-repeat;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a9d8ff' stroke-width='2.4'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+  box-shadow: 0 0 0 calc(2px / var(--hm-z, 1)) #5ab4ff; }
+
+/* objetos da mesa (PNG soltos por cima do mapa) */
+.hm-objects { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.hm-obj { position: absolute; max-width: none; user-select: none; -webkit-user-drag: none; }
+.hm-gm .hm-obj.gm-only { opacity: 0.55; filter: drop-shadow(0 0 calc(3px / var(--hm-z, 1)) #e8b84a); }
+.hm-gm[data-tool="select"] .hm-obj { cursor: pointer; }
+
+/* névoa de guerra (o mestre vê através dela) */
+.hm-fog { position: absolute; left: 0; top: 0; pointer-events: none; }
+.hm-fog.gm { opacity: 0.55; }
+
+/* paredes: linhas só aparecem para o mestre editando */
+.hm-walls { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.hm-wall line { stroke-linecap: round; }
+.hm-wall .halo { stroke: rgba(0, 0, 0, 0.55); }
+.hm-wall .ln { stroke: #e6edf7; }
+.hm-wall .end { fill: #e6edf7; stroke: rgba(0, 0, 0, 0.6); stroke-width: calc(1.5px / var(--hm-z, 1)); }
+/* translúcida: pontilhado claro com brilho azul (dá para ver através) */
+.hm-wall.k-translucent .halo { stroke: rgba(0, 20, 40, 0.5); }
+.hm-wall.k-translucent .glow { stroke: rgba(120, 220, 255, 0.28); stroke-linecap: round; }
+.hm-wall.k-translucent .ln { stroke: #c8f3ff; }
+.hm-wall.k-translucent .end { fill: #9be8ff; }
+/* temporária: tracejado roxo; depois de vista fica apagada (só o mestre vê, para poder restaurar) */
+.hm-wall.k-temp .ln { stroke: #c49bff; }
+.hm-wall.k-temp .end { fill: #c49bff; }
+.hm-wall.k-temp.seen { opacity: 0.32; }
+.hm-wall.k-temp.seen .ln { stroke: #8b97ab; }
+/* janela: vidro azulado com moldura, travessa no meio e um brilho */
+.hm-wall.k-window .jamb { stroke: #cfe9ff; stroke-linecap: butt; }
+.hm-wall.k-window .pane { fill: rgba(120, 200, 255, 0.28); stroke: #9fdcff; stroke-linejoin: round; }
+.hm-wall.k-window .glass { stroke: rgba(200, 236, 255, 0.85); }
+.hm-wall.k-window .mullion { stroke: #e9f6ff; }
+.hm-wall.k-window .shine { stroke: rgba(255, 255, 255, 0.75); stroke-linecap: round; }
+.hm-wall.k-window .end { fill: #9fdcff; }
+/* porta: batente laranja (o ícone fica por cima) */
+.hm-wall.k-door .jamb { stroke: #ffb347; stroke-linecap: butt; }
+.hm-wall.k-door .pane { fill: rgba(255, 179, 71, 0.22); stroke: #ffb347; stroke-linejoin: round; }
+.hm-wall.k-door.open .jamb { stroke: #3ddc84; }
+.hm-wall.k-door.open .pane { fill: rgba(61, 220, 132, 0.12); stroke: #3ddc84; stroke-dasharray: calc(4px / var(--hm-z, 1)) calc(3px / var(--hm-z, 1)); }
+.hm-wall.k-door .end { fill: #ffb347; }
+.hm-wall.k-door .swing { fill: none; stroke: rgba(255, 179, 71, 0.55); }
+.hm-wall.k-door .leaf { stroke: rgba(255, 179, 71, 0.35); stroke-linecap: round; }
+.hm-wall.k-door.open .leaf { stroke: #3ddc84; }
+.hm-wall.k-door.open .swing { stroke: rgba(61, 220, 132, 0.5); }
+.hm-wall.k-door .hinge { fill: #ffb347; }
+.hm-wall.preview .swing, .hm-wall.preview .leaf { opacity: 0.7; }
+.hm-wall.sel .halo { stroke: rgba(90, 180, 255, 0.6); }
+.hm-wall.sel .end { fill: #5ab4ff; }
+/* prévia ao colocar porta/janela */
+.hm-wall.preview { opacity: 0.85; animation: hm-glow 1.2s ease-in-out infinite; }
+.hm-wall.preview .halo { stroke: rgba(90, 180, 255, 0.35); }
+.hm-wall.preview.exists { opacity: 0.6; animation: none; }
+.hm-wall.preview.exists .halo { stroke: rgba(255, 107, 94, 0.55); }
+@keyframes hm-glow { 50% { opacity: 0.55; } }
+.hm[data-tool="wallsel"] .hm-wall.sel .end { pointer-events: auto; cursor: move; }
+.hm[data-tool="wall"], .hm[data-tool="translucent"], .hm[data-tool="temp"], .hm[data-tool="fogshow"], .hm[data-tool="foghide"] { cursor: crosshair; }
+.hm[data-tool="door"], .hm[data-tool="window"] { cursor: copy; }
+.hm[data-tool="wallsel"] { cursor: default; }
+
+/* ícones de porta e de som */
+.hm-marks { position: absolute; inset: 0; pointer-events: none; }
+/* tamanho: proporcional ao quadrado, mas nunca menor que 16px na tela */
+.hm-door, .hm-sound { position: absolute; width: max(var(--s, 35px), calc(16px / var(--hm-z, 1))); height: max(var(--s, 35px), calc(16px / var(--hm-z, 1))); transform: translate(-50%, -50%);
+  display: grid; place-items: center; padding: 0; pointer-events: auto; cursor: pointer;
+  color: #ffe2b0; background: rgba(12, 18, 30, 0.88); border: calc(2px / var(--hm-z, 1)) solid #ffb347; border-radius: 22%;
+  box-shadow: 0 calc(2px / var(--hm-z, 1)) calc(8px / var(--hm-z, 1)) rgba(0, 0, 0, 0.6); transition: transform 0.12s, background 0.12s; }
+.hm-door svg, .hm-sound svg { width: 76%; height: 76%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hm-door:hover, .hm-sound:hover { transform: translate(-50%, -50%) scale(1.12); }
+.hm-door.open { color: #c6f3d8; border-color: #3ddc84; background: rgba(8, 30, 18, 0.85); }
+.hm-door.secret { border-style: dashed; border-color: #b48cff; }
+.hm-door.sel { box-shadow: 0 0 0 calc(3px / var(--hm-z, 1)) #5ab4ff, 0 calc(2px / var(--hm-z, 1)) calc(8px / var(--hm-z, 1)) rgba(0, 0, 0, 0.6); }
+.hm-door .lk { position: absolute; right: -18%; bottom: -18%; width: 52%; height: 52%; display: grid; place-items: center; color: #ffd6d1; background: #7a1f19; border-radius: 50%; }
+.hm-door .lk svg { width: 70%; height: 70%; }
+.hm-sound { color: #cfe8ff; border-color: #5ab4ff; border-radius: 50%; }
+.hm-sound.playing { color: #04111f; background: #5ab4ff; animation: hm-beat 1.4s ease-in-out infinite; }
+.hm-sound .ring { position: absolute; left: 50%; top: 50%; width: calc(var(--rad) * 2); height: calc(var(--rad) * 2); transform: translate(-50%, -50%); pointer-events: none;
+  border: calc(1.5px / var(--hm-z, 1)) dashed rgba(90, 180, 255, 0.45); border-radius: 50%; background: radial-gradient(circle, rgba(90, 180, 255, 0.08), transparent 70%); }
+.hm-sound.playing .ring { border-style: solid; border-color: rgba(90, 180, 255, 0.6); }
+@keyframes hm-beat { 50% { box-shadow: 0 0 0 calc(6px / var(--hm-z, 1)) rgba(90, 180, 255, 0.25); } }
+
+/* ---------- iluminação ---------- */
+/* entardecer: cinza parcial e tom quente; noite: o mapa todo em cinza */
+.hm-layers, .hm-objects { transition: filter 0.4s; }
+.hm-dusk .hm-layers, .hm-dusk .hm-objects { filter: grayscale(0.55) sepia(0.18) brightness(0.85); }
+.hm-night .hm-layers, .hm-night .hm-objects { filter: grayscale(1) brightness(0.72) contrast(1.05); }
+.hm-dusk .hm-world, .hm-night .hm-world { background-blend-mode: luminosity; }
+/* luzes: clareiam (screen) e devolvem cor ao cinza (color), multiplicadas pela intensidade (--int).
+   De dia só um brilho bem leve. A animação (tremular, pulsar, piscar) é feita pelo map.js. */
+.hm-light { position: absolute; pointer-events: none; transform-origin: 50% 50%; --int: 0.8; }
+.hm-light canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hm-light .glow { mix-blend-mode: screen; opacity: calc(0.1 * var(--int)); }
+.hm-light .tint { mix-blend-mode: color; opacity: 0; }
+.hm-dusk .hm-light .glow { opacity: calc(0.16 * var(--int)); }
+.hm-dusk .hm-light .tint { opacity: calc(0.4 * var(--int)); }
+.hm-night .hm-light .glow { opacity: calc(0.2 * var(--int)); }
+.hm-night .hm-light .tint { opacity: calc(0.62 * var(--int)); }
+/* ícone da luz (só o mestre): chama na cor da luz, com os raios claro (cheio) e penumbra (tracejado) */
+.hm-lightmark { position: absolute; width: max(var(--s, 35px), calc(16px / var(--hm-z, 1))); height: max(var(--s, 35px), calc(16px / var(--hm-z, 1)));
+  transform: translate(-50%, -50%); display: grid; place-items: center; padding: 0; pointer-events: auto; cursor: pointer;
+  color: var(--lc); background: rgba(12, 14, 22, 0.88); border: calc(2px / var(--hm-z, 1)) solid var(--lc); border-radius: 50%;
+  box-shadow: 0 0 calc(12px / var(--hm-z, 1)) color-mix(in srgb, var(--lc) 60%, transparent); transition: transform 0.12s; }
+.hm-lightmark svg { width: 70%; height: 70%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.hm-lightmark:hover { transform: translate(-50%, -50%) scale(1.12); }
+.hm-lightmark.off { color: #8b97ab; border-color: #8b97ab; box-shadow: none; opacity: 0.75; }
+.hm-lightmark .ring { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; }
+.hm-lightmark .rd { width: calc(var(--rd) * 2); height: calc(var(--rd) * 2); border: calc(1.2px / var(--hm-z, 1)) dashed color-mix(in srgb, var(--lc) 45%, transparent); }
+.hm-lightmark .rb { width: calc(var(--rb) * 2); height: calc(var(--rb) * 2); border: calc(1.2px / var(--hm-z, 1)) solid color-mix(in srgb, var(--lc) 40%, transparent); }
+.hm-lightmark.off .ring { display: none; }
+.hm[data-tool="light"] { cursor: crosshair; }
+
+/* ---------- áreas de gatilho ---------- */
+.hm-areas { position: absolute; inset: 0; pointer-events: none; }
+.hm-area { position: absolute; border-radius: calc(4px / var(--hm-z, 1)); }
+.hm-area.rect.gm { border: calc(2px / var(--hm-z, 1)) dashed rgba(180, 140, 255, 0.75); background: repeating-linear-gradient(45deg, rgba(180, 140, 255, 0.10) 0 calc(8px / var(--hm-z, 1)), rgba(180, 140, 255, 0.03) calc(8px / var(--hm-z, 1)) calc(16px / var(--hm-z, 1))); }
+.hm-area.gm.sel { border-style: solid; border-color: #b48cff; box-shadow: 0 0 0 calc(3px / var(--hm-z, 1)) rgba(180, 140, 255, 0.25); }
+.hm-area.gm.off, .hm-area.gm.used { filter: grayscale(1); opacity: 0.55; }
+.hm-area.gm .hm-area-tag { position: absolute; left: 0; top: 0; transform: translateY(-100%); border-radius: calc(5px / var(--hm-z, 1)) calc(5px / var(--hm-z, 1)) 0 0; }
+.hm-area.gm:not(.rect) .hm-area-tag { transform: none; border-radius: calc(5px / var(--hm-z, 1)); opacity: 0.85; }
+.hm-area-tag { display: inline-flex; align-items: center; gap: calc(4px / var(--hm-z, 1)); padding: calc(2px / var(--hm-z, 1)) calc(7px / var(--hm-z, 1)); pointer-events: auto; cursor: pointer; white-space: nowrap;
+  font: 600 calc(11px / var(--hm-z, 1)) 'Segoe UI', sans-serif; color: #f0e8ff; background: rgba(42, 24, 74, 0.92); border: calc(1px / var(--hm-z, 1)) solid #b48cff; border-radius: calc(99px / var(--hm-z, 1)); }
+.hm-area-tag svg { width: calc(13px / var(--hm-z, 1)); height: calc(13px / var(--hm-z, 1)); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* jogador: área visível com contorno leve e o ícone no meio, pulsando de leve */
+.hm-area.pl { border: calc(1.5px / var(--hm-z, 1)) solid rgba(255, 214, 140, 0.35); background: radial-gradient(ellipse at center, rgba(255, 214, 140, 0.12), transparent 70%); }
+.hm-area.pl .hm-area-tag { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #2a1a00; background: #ffd68c; border-color: #fff1cf;
+  box-shadow: 0 0 calc(14px / var(--hm-z, 1)) rgba(255, 214, 140, 0.7); animation: hm-area-glow 2.2s ease-in-out infinite; }
+.hm-area.pl .hm-area-tag:hover { background: #fff1cf; }
+@keyframes hm-area-glow { 50% { box-shadow: 0 0 calc(24px / var(--hm-z, 1)) rgba(255, 214, 140, 0.95); } }
+.hm[data-tool="trigarea"], .hm[data-tool="pickpoint"], .hm[data-tool="light"] { cursor: crosshair; }
+
+/* moldes de área, desenhos e seleção múltipla */
+.hm-annot, .hm-msel { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.hm-annot .hm-drw.gm-only { opacity: 0.6; }
+.hm-overlay .preview { opacity: 0.9; }
+/* com a ferramenta de desenho ou de molde, os seus podem ser apagados com o botão direito */
+.hm[data-tool="draw"] .hm-annot .mine, .hm[data-tool="template"] .hm-annot .mine { pointer-events: visiblePainted; cursor: context-menu; }
+.hm[data-tool="draw"] .hm-annot .mine:hover, .hm[data-tool="template"] .hm-annot .mine:hover { filter: drop-shadow(0 0 calc(4px / var(--hm-z, 1)) #fff); }
+.hm[data-tool="draw"], .hm[data-tool="template"], .hm[data-tool="ruler"] { cursor: crosshair; }
+.hm-textin {
+  position: absolute; z-index: 20; min-width: 160px; padding: 2px 6px; font-weight: 700; font-family: 'Segoe UI', sans-serif;
+  background: rgba(8, 14, 28, 0.85); border: 1px dashed currentColor; border-radius: 6px; outline: none;
+}
+
+.hm-tok.img { background-size: cover; background-position: center; }

@@ -38,7 +38,7 @@
   }
 
   function create(o) {
-    let mode = 'public';
+    let current = 'public';
     let unread = 0;
     let attached = null;
     let last = null; // agrupa mensagens seguidas da mesma pessoa
@@ -84,7 +84,7 @@
     $('#lightbox').onclick = () => ($('#lightbox').hidden = true);
 
     function setMode(m, focus = true) {
-      mode = m;
+      current = m;
       $$('#modes .mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
       $('#mode-ink').style.transform = `translateX(${MODES.indexOf(m) * 100}%)`;
       $('.composer').dataset.mode = m;
@@ -143,11 +143,13 @@
     };
 
     // Aberta: o servidor rola e entrega a quem deve ver. Fechada (só o mestre): fica só aqui.
-    function post(text, image) {
+    function post(text, image, force) {
       text = String(text || '').trim();
       if (!text && !image) return false;
+      const mode = force === 'gm' || force === 'public' ? force : current; // rolagens da ficha escolhem o modo
       if (mode === 'private' && !$('#to').value) { o.note('Escolha para quem é a mensagem privada'); return false; }
       if (o.online()) { o.emit({ text, image: image || undefined, mode, to: mode === 'private' ? $('#to').value : undefined }); return true; }
+      if (o.allowLocal === false) { o.note('Aguarde a reconexão para enviar a mensagem.'); return false; }
       const base = { ...o.local(), mode: mode === 'gm' ? 'gm' : 'public', at: Date.now() };
       const cmd = image ? null : HidroDice.parseCommand(text);
       if (cmd) {
@@ -165,7 +167,7 @@
     });
 
     setMode('public', false);
-    return { add, post, setMode, refreshRecipients, scrollEnd, clearUnread, get mode() { return mode; } };
+    return { add, post, setMode, refreshRecipients, scrollEnd, clearUnread, get mode() { return current; } };
   }
 
   // item da lista de jogadores: ● Personagem [Jogador]

@@ -6,6 +6,7 @@
   <title>Hidro VTT</title>
   <link rel="stylesheet" href="/shared/player-page.css" />
   <link rel="stylesheet" href="/shared/map.css" />
+  <link rel="stylesheet" href="/shared/sheet.css" />
   <link rel="stylesheet" href="/ui/table.css" />
   <link rel="stylesheet" href="game.css" />
 </head>
@@ -19,20 +20,17 @@
 
     <aside class="tools">
       <div class="tool-col" id="layers">
-        <button class="cat" data-layer="select" data-tip="Seleção: arraste o seu token"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg></button>
+        <button class="cat" data-layer="select" data-tip="Selecionar"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg></button>
         <button class="cat" data-layer="move" data-tip="Mover o mapa"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
-        <button class="cat" data-layer="measure" data-tip="Medição"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg></button>
-        <button class="cat" data-layer="ping" data-tip="Marcação"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></button>
+        <button class="cat" data-layer="measure" data-tip="Medição: régua e moldes de área"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg></button>
+        <button class="cat" data-layer="annot" data-tip="Anotação: marcar, desenhar e escrever"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/><circle cx="18.5" cy="18.5" r="2" fill="currentColor"/></svg></button>
         <button class="cat" data-layer="view" data-tip="Visão"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
       </div>
       <div class="flyout" id="flyout" hidden></div>
     </aside>
 
-    <!-- ícones soltos à esquerda da barra lateral -->
-    <nav class="sb-rail" id="sb-rail">
-      <button class="rail-btn active" data-tab="chat" data-tip="Chat"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><b class="badge" id="chat-badge" hidden></b></button>
-      <button class="rail-btn toggle" id="sb-toggle" data-tip="Recolher"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
-    </nav>
+    <!-- o chat fica sempre visível; a faixa de ícones fica livre para painéis futuros -->
+    <nav class="sb-rail" id="sb-rail"><button class="rail-btn" id="my-sheet" data-tip="Minha ficha"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="9" r="2.6"/><path d="M8 16.5a4 4 0 0 1 8 0M8 19.5h8"/></svg></button></nav>
 
     <aside class="sidebar" id="sidebar">
       <section class="sb-box log-box" data-panel="chat">
@@ -150,7 +148,20 @@
   <div class="notes" id="notes"></div>
 
   <script src="/shared/player-page.js"></script>
+  <script src="/shared/identity.js"></script>
+  <script src="/shared/vision.js"></script>
+  <script src="/shared/sound.js"></script>
+  <script src="/shared/annot.js"></script>
+  <script src="/shared/annot-ui.js"></script>
   <script src="/shared/map.js"></script>
+  <script src="/shared/triggers.js"></script>
+  <script src="/shared/reveal.js"></script>
+  <script src="/shared/formula.js"></script>
+  <script src="/shared/entryicons.js"></script>
+  <script src="/shared/sheetdefault.js"></script>
+  <script src="/shared/sheetblocks.js"></script>
+  <script src="/shared/sheetframe.js"></script>
+  <script src="/shared/sheet.js"></script>
   <script src="/shared/dice.js"></script>
   <script src="/shared/chatfmt.js"></script>
   <script src="/shared/chatui.js"></script>

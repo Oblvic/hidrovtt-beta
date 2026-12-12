@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<!--
+  Moldura dos cartões HTML/CSS/JS do mestre (ações "Cartão" das áreas de gatilho).
+  Liberdade total dentro do cartão: scripts de qualquer lugar, fetch/WebSocket, workers, iframes,
+  fontes, mídia, formulários, alert/confirm/prompt, tela cheia...
+  A única barreira é a origem opaca (sandbox sem allow-same-origin): o cartão não alcança a página
+  da mesa (login do jogador, socket, API do Electron). localStorage/cookie são simulados pelo HidroReveal.
+  O conteúdo chega por postMessage da página que abriu, e só dela.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src * data: blob: hidro-asset: 'unsafe-inline' 'unsafe-eval'; script-src * data: blob: hidro-asset: 'unsafe-inline' 'unsafe-eval'; style-src * data: blob: hidro-asset: 'unsafe-inline'; img-src * data: blob: hidro-asset:; media-src * data: blob: hidro-asset:; font-src * data: blob: hidro-asset:; connect-src * data: blob: hidro-asset:; worker-src * data: blob:; frame-src * data: blob: hidro-asset:" />
+<style>html,body{margin:0;background:transparent}</style>
+</head>
+<body>
+<script>
+(function () {
+  var done = false;
+  window.addEventListener('message', function (ev) {
+    if (done || ev.source !== window.parent || !ev.data || ev.data.hidroCard !== 'doc') return;
+    done = true;
+    window.__hidroStore = ev.data.store || {};
+    document.open();
+    document.write(String(ev.data.doc || ''));
+    document.close();
+  });
+  window.parent.postMessage({ hidroCard: 'ready' }, '*');
+})();
+</script>
+</body>
+</html>

@@ -25,11 +25,12 @@
         total += sign * rolls.reduce((a, b) => a + b, 0);
         parts.push({ dice, sides, rolls, sign });
       } else {
+        if (!Number.isSafeInteger(Number(term))) return null;
         total += sign * Number(term);
         parts.push({ value: Number(term), sign });
       }
     }
-    return { formula: clean, parts, total };
+    return Number.isSafeInteger(total) ? { formula: clean, parts, total } : null;
   }
 
   // "/r 1d20+5" ou "/roll 1d20+5 ataque" → { formula, label } ; senão null

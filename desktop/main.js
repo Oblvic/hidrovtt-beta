@@ -17,6 +17,8 @@ const server = new HostServer();
 // Imagens das campanhas (mapas etc.) chegam na mesa por hidro-asset://<campanha>/<arquivo>
 protocol.registerSchemesAsPrivileged([{ scheme: 'hidro-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 let win;
+let closing = false;
+let closeApproved = false;
 
 /* ---------------- Configurações (userData/config.json) ---------------- */
 const DEFAULTS = {
@@ -85,6 +87,13 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win.show());
+  win.on('close', (event) => {
+    if (closeApproved || win.webContents.isDestroyed() || win.webContents.isLoadingMainFrame()) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    win.webContents.send('app:prepare-close');
+  });
   // a escala volta ao padrão a cada página carregada; reaplica sempre
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(config.uiScale));
   // F11 liga/desliga tela cheia e lembra a escolha
@@ -164,8 +173,32 @@ handle('table:load', (id) => {
     id: w.id, name: w.name, system: w.system,
     accent: w.playerPage.theme.accent,
     scenes: w.scenes, activeScene: w.activeScene, startScene: w.startScene, hotbar: w.hotbar,
-    characters: w.characters,
+    characters: w.characters, items: w.items, abilities: w.abilities, sheet: w.sheet,
   };
+});
+// Fichas e Jogadores: cada ficha/item/habilidade é gravado sozinho (não sobrescreve o que o jogador mudou em outra)
+const liveWorld = (id) => server.running && server.world && server.world.id === id;
+handle('comp:save', (id, kind, obj) => {
+  const saved = storage.saveComp(id, kind, obj);
+  if (liveWorld(id)) server.compChanged(kind, saved);
+  return saved;
+});
+handle('comp:delete', (id, kind, objId) => {
+  storage.deleteComp(id, kind, objId);
+  if (liveWorld(id)) server.compChanged(kind, null, objId);
+  return true;
+});
+handle('sheet:save', (id, sheet) => {
+  const s = storage.saveSheet(id, sheet);
+  if (liveWorld(id)) server.compChanged('sheet', s);
+  return s;
+});
+handle('players:list', (id) => storage.listPlayers(id));
+handle('players:add', (id, name) => storage.registerPlayer(id, name));
+handle('players:remove', (id, accountId) => {
+  storage.removePlayer(id, accountId);
+  if (liveWorld(id)) server.compChanged('character');
+  return true;
 });
 handle('assets:list', (id) => storage.listAssets(id));
 handle('assets:add', (id, data) => storage.addAsset(id, data));
@@ -201,6 +234,17 @@ handle('app:quit', () => app.quit());
 // A página da mesa pode pedir para voltar (sem acesso ao resto).
 // Com a mesa aberta, volta para Minhas Campanhas, onde dá para encerrar.
 ipcMain.on('nav:menu', () => win && win.loadFile(server.running ? PAGES.campaigns : PAGES.menu));
+ipcMain.on('app:ready-close', async (event) => {
+  if (!closing || !win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
+  await server.stop();
+  closeApproved = true;
+  win.close();
+});
+ipcMain.on('app:close-error', (event, message) => {
+  if (!closing || !win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
+  closing = false;
+  dialog.showMessageBox(win, { type: 'error', title: 'A campanha não foi salva', message: 'A janela continua aberta para você tentar salvar novamente.', detail: String(message).slice(0, 500) });
+});
 
 app.whenReady().then(() => {
   protocol.handle('hidro-asset', (req) => {

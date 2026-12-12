@@ -21,7 +21,7 @@ if (!worldId) {
 
 const server = new HostServer();
 server
-  .start({ port: args.port || process.env.PORT || 30000, worldId, password: args.password || '' })
+  .start({ port: args.port || process.env.PORT || 30000, worldId, password: args.password || '', gmKey: args['gm-key'] })
   .then((s) => {
     console.log(`Hidro VTT rodando o mundo "${s.world.name}" na porta ${s.port}`);
     for (const a of s.addresses) console.log(`  ${a.kind.padEnd(11)} http://${a.ip}:${s.port}`);

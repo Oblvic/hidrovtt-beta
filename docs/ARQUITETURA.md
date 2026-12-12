@@ -145,3 +145,26 @@ Tudo fica na cena (`world.json → scenes[]`), validado em `backend/storage.js`:
 
 Limitação conhecida: as posições de todos os tokens chegam a todos os jogadores; quem está fora da visão só fica escondido na tela.
 Os Ativos aceitam imagens (PNG, JPG, WEBP, GIF) e sons (MP3, OGG, WAV, M4A), até 40 MB.
+
+## Referências a ativos e fichas (0.18.1)
+
+`backend/asset-references.js` levanta referências válidas a ativos em cenas, tokens,
+personagens, catálogos e modelos. `storage.deleteAsset` usa esse levantamento para
+recusar exclusões enquanto algum desses dados ainda referencia o arquivo, incluindo
+o modelo inativo da ficha e o código de cartões de gatilho.
+
+Na autorização HTTP, `_canUseAsset` reúne os arquivos da cena filtrada, os efeitos
+que a conexão já recebeu, o retrato e os ícones da ficha atual e as referências do
+modelo ativo. O jogador não recebe acesso aos ativos de outras fichas. Referências
+de código são literais `hidro.asset('arquivo')`, marcadores `{{img:arquivo}}` ou
+comentários `/* hidro-assets: arquivo-1.png, arquivo-2.png */` para nomes dinâmicos;
+o servidor não executa código do mestre para descobri-las.
+
+`sheet:update` normaliza a ficha com os campos protegidos mantidos e valida todas
+as referências contra o estado anterior à gravação. Um novo ícone enviado pelo
+jogador não pode autorizar o próprio arquivo. Se falhar, nenhum campo é salvo.
+
+`sheetframe.buildDoc` injeta uma cópia inicial dos dados e do endereço dos ativos
+antes dos scripts do mestre. O JSON escapa `<` para não poder encerrar a tag script.
+As atualizações seguintes continuam por mensagens e a moldura mantém origem opaca,
+sem `allow-same-origin` e sem acesso ao documento da mesa.

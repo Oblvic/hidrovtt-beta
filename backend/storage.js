@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const assetRefs = require('./asset-references');
 
 let dataDir = path.resolve(__dirname, '..', 'bd', 'worlds');
 
@@ -175,7 +176,7 @@ function defaultScene(n = 1) {
 // Camada de imagem da cena (mapa base, sobreposições como telhado/segundo andar...)
 //   x, y = centro em pixels da cena; w, h = tamanho desenhado; rot em graus.
 //   trigger = área (x, y, w, h) que liga/desliga a camada; clip = só aparece dentro da área.
-const isAssetName = (f) => typeof f === 'string' && /^[a-z0-9][a-z0-9-]{0,80}\.(png|jpg|webp|gif|mp3|ogg|wav|m4a)$/.test(f);
+const { isAssetName } = assetRefs;
 const isImageAsset = (f) => isAssetName(f) && /\.(png|jpg|webp|gif)$/.test(f);
 const isAudioAsset = (f) => isAssetName(f) && /\.(mp3|ogg|wav|m4a)$/.test(f);
 const AUDIO_TYPES = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a' };
@@ -842,8 +843,7 @@ function deleteAsset(id, file) {
   const w = getWorld(id);
   if (!w) throw new Error('Campanha não encontrada.');
   if (!isAssetName(file)) throw new Error('Arquivo inválido.');
-  const uses = (sc) => [...(sc.layers || []), ...(sc.objects || []), ...(sc.sounds || []), ...(sc.triggers || []).flatMap((t) => t.actions || [])].some((x) => x.asset === file || (x.html && x.html.includes(`img:${file}`)));
-  const used = (w.scenes || []).filter(uses).map((sc) => sc.name);
+  const used = assetRefs.assetUsers(w, file);
   if (used.length) throw new Error(`Esse arquivo está em uso em: ${used.join(', ')}.`);
   const full = path.join(assetsDir(id), file);
   if (!fs.existsSync(full)) return true;

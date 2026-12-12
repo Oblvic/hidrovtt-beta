@@ -73,3 +73,11 @@ Veja `docs/ARQUITETURA.md` para a estrutura do projeto.
 - Jogadores também usam régua, moldes e desenhos; cada um apaga só os seus, e o mestre apaga qualquer um.
 
 Execute `npm test` para verificar permissões, mensagens privadas, reconexão, persistência, imagens, paredes, portas, sons e entradas inválidas. Os testes usam campanhas temporárias, sem alterar suas campanhas.
+
+## Imagens das fichas e permissões (0.18.1)
+
+- O jogador pode manter os ícones que o mestre já colocou na ficha e usar imagens às quais já tem acesso. Apontar um item ou habilidade para uma imagem secreta não libera esse arquivo; a atualização é recusada antes de gravar qualquer campo.
+- Blocos de imagem da ficha padrão e chamadas literais como `hidro.asset('brasao.png')` no HTML/CSS/JavaScript da ficha custom liberam os arquivos referenciados pelo mestre para quem está usando a ficha. Só o modo de ficha ativo concede esse acesso.
+- Para nomes montados em código, declare os arquivos em um comentário do modelo: `/* hidro-assets: brasao-1.png, brasao-2.png */`. Isso autoriza somente os nomes listados, sem abrir a biblioteca inteira. Cartões de gatilho também reconhecem essas referências, somente para seus destinatários.
+- Dados da ficha e endereços dos ativos ficam disponíveis antes dos scripts customizados, inclusive scripts no HTML.
+- A exclusão de ativos verifica cenas, tokens, retratos, ícones de fichas e do catálogo, cartões e os dois modelos de ficha. Remova a referência indicada na mensagem antes de excluir o arquivo; o modelo inativo também é preservado para poder voltar a usá-lo.

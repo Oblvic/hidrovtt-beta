@@ -35,7 +35,9 @@
   });
 
   const BOOT = `(function(){
-    var P = window.parent, cur = null, subs = [], assetTpl = '', reqs = {}, reqN = 0;
+    var initial = window.__hidroSheetInitial || {};
+    delete window.__hidroSheetInitial;
+    var P = window.parent, cur = initial.data || null, subs = [], assetTpl = initial.assetTpl || '', reqs = {}, reqN = 0;
     function post(m){ P.postMessage(m, '*'); }
     function get(path){
       var parts = String(path||'').split('.'), t = cur && cur.character, root = parts[0];
@@ -135,8 +137,11 @@
   const safeScript = (s) => String(s || '').replace(/<\/(script)/gi, '<\\/$1');
   const safeStyle = (s) => String(s || '').replace(/<\/(style)/gi, '<\\/$1');
 
-  function buildDoc(custom) {
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${BASE_CSS}</style><style>${safeStyle(custom.css)}</style></head><body>${String(custom.html || '')}<script>${BOOT}</script><script>try{\n${safeScript(custom.js)}\n}catch(e){window.parent.postMessage({hidroSheet:'error',message:(e&&e.message)||String(e)},'*')}</script></body></html>`;
+  function buildDoc(custom, initial = {}) {
+    // Os dados e os endereços precisam existir antes do JavaScript do mestre.
+    // Escapa '<' para um valor da ficha não poder encerrar esta tag script.
+    const seed = JSON.stringify(initial).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${BASE_CSS}</style><style>${safeStyle(custom.css)}</style><script>window.__hidroSheetInitial=${seed};${BOOT}</script></head><body>${String(custom.html || '')}<script>try{\n${safeScript(custom.js)}\n}catch(e){window.parent.postMessage({hidroSheet:'error',message:(e&&e.message)||String(e)},'*')}</script></body></html>`;
   }
 
   function mount(parent, o) {
@@ -147,7 +152,7 @@
     frame.setAttribute('allowfullscreen', '');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     parent.appendChild(frame);
-    const rec = { api: null, o, doc: buildDoc(o.custom || {}) };
+    const rec = { api: null, o, doc: buildDoc(o.custom || {}, { data: o.getData(), assetTpl: o.assetUrl ? o.assetUrl('__X__') : '' }) };
     const api = {
       frame,
       push() {
@@ -236,7 +241,10 @@ hidro.items.add({ name: 'Corda', qty: 1 })
 hidro.abilities.…               o mesmo para habilidades
 await hidro.catalog()           { items, abilities } do catálogo da campanha
                                 (o jogador recebe listas vazias)</pre>
-<p>Caminhos de leitura: <code>attrs.* res.pv.cur res.pv.max fields.* skills.* saves.* notes name subtitle</code> e os calculados <code>mod.* skill.* save.* stat.* vars.*</code>. Shift+clique numa rolagem manda só para o mestre. Dentro da ficha vale tudo (fetch, fontes, canvas, áudio…); ela só não alcança o resto da mesa.</p>`;
+<p>Caminhos de leitura: <code>attrs.* res.pv.cur res.pv.max fields.* skills.* saves.* notes name subtitle</code> e os calculados <code>mod.* skill.* save.* stat.* vars.*</code>. Shift+clique numa rolagem manda só para o mestre. Dentro da ficha vale tudo (fetch, fontes, canvas, áudio…); ela só não alcança o resto da mesa.</p>
+<p>Imagens e sons locais precisam estar referenciados pelo mestre no modelo. Chamadas como <code>hidro.asset('brasao.png')</code> liberam esse arquivo para quem usa a ficha. Para nomes montados por código, declare a lista num comentário do HTML, CSS ou JavaScript:</p>
+<pre>/* hidro-assets: brasao-1.png, brasao-2.png */</pre>
+<p>O endereço e os dados já estão disponíveis quando o seu JavaScript começa. Arquivos de cenas ou fichas alheias continuam protegidos.</p>`;
 
   window.HidroSheetFrame = { mount, buildDoc, dataFor, decorate, HELP };
 })();

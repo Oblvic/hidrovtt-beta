@@ -12,6 +12,7 @@ const dice = require('../frontend/shared/dice');
 const { ownsToken } = require('../frontend/shared/identity');
 const vision = require('../frontend/shared/vision');
 const triggers = require('../frontend/shared/triggers');
+const assetRefs = require('./asset-references');
 
 // Cores que os jogadores podem escolher (a primeira livre é sugerida)
 const PLAYER_COLORS = ['#e24b4b', '#f08a24', '#f2c94c', '#4cc76a', '#2fb5c9', '#4c7df0', '#9b6cf0', '#e05cb5'];
@@ -112,9 +113,8 @@ class HostServer {
       const session = typeof req.query.session === 'string' && [...this.assetTokens].find(([, token]) => sameSecret(token, req.query.session));
       const player = session && this.players.get(session[0]);
       if (!player) return res.sendStatus(401);
-      const visible = playerScene(this.scene, player);
       // também vale o que um gatilho já mostrou para este jogador (imagem, efeito sonoro, imagem do cartão)
-      if (player.role !== 'Mestre' && !usesAsset(visible, req.params.file) && !(player.granted && player.granted.has(req.params.file)) && !this._sheetUses(player, req.params.file)) return res.sendStatus(403);
+      if (!this._canUseAsset(player, req.params.file)) return res.sendStatus(403);
       const full = this.world && storage.assetPath(this.world.id, req.params.file);
       if (!full) return res.status(404).end();
       res.sendFile(full);
@@ -314,7 +314,14 @@ class HostServer {
         const cur = p.characterId && this.world.characters.find((c) => c.id === p.characterId);
         if (!cur || character.id !== cur.id) return reply({ ok: false, error: 'Você só pode editar a sua ficha.' });
         // o que o jogador não muda: quem pode escolher, tipo e notas do mestre
-        const saved = storage.saveComp(this.world.id, 'character', { ...character, id: cur.id, kind: cur.kind, players: cur.players, gmNotes: cur.gmNotes, portrait: cur.portrait });
+        const clean = storage.cleanCharacter({ ...character, id: cur.id, kind: cur.kind, players: cur.players, gmNotes: cur.gmNotes, portrait: cur.portrait }, 0);
+        if (!clean) return reply({ ok: false, error: 'Dê um nome à ficha.' });
+        // Confere contra o estado anterior: gravar um ícone não pode autorizar o
+        // próprio arquivo que ele aponta. A alteração inteira é recusada se falhar.
+        for (const file of assetRefs.characterAssets(clean)) {
+          if (!this._canUseAsset(p, file)) return reply({ ok: false, error: 'Uma imagem da ficha não foi liberada pelo mestre.' });
+        }
+        const saved = storage.saveComp(this.world.id, 'character', clean);
         this.world = storage.getWorld(this.world.id) || this.world;
         if (saved.name !== p.character) { p.character = saved.name; p.name = saved.name; this._emitPlayers(); }
         for (const [sid, q] of this.players) if (q.role === 'Mestre') io.to(sid).emit('gm:character', saved);
@@ -528,7 +535,7 @@ class HostServer {
       for (const e of res.effects) {
         const to = e.audience === 'all' ? [...this.players.keys()] : e.audience === 'gm' ? gms : self;
         if (e.type === 'chat') { for (const id of new Set([...to, ...(e.audience === 'self' ? gms : [])])) io.to(id).emit('chat', { system: true, text: e.text }); continue; }
-        const files = triggers.effectAssets(e);
+        const files = [...new Set([...triggers.effectAssets(e), ...(e.type === 'html' ? assetRefs.codeAssets(e.html, e.css, e.js) : [])])];
         for (const id of to) {
           const rec = this.players.get(id);
           if (!rec) continue;
@@ -577,7 +584,11 @@ class HostServer {
   _sheetUses(rec, file) {
     const c = rec && rec.characterId && this.world && this.world.characters.find((x) => x.id === rec.characterId);
     if (!c) return false;
-    return c.portrait === file || [...(c.items || []), ...(c.abilities || [])].some((e) => e.icon === 'img:' + file);
+    return assetRefs.characterAssets(c).has(file) || assetRefs.sheetAssets(this.world.sheet, { activeOnly: true }).has(file);
+  }
+  _canUseAsset(rec, file) {
+    return !!rec && (rec.role === 'Mestre' || usesAsset(playerScene(this.scene, rec), file) ||
+      !!(rec.granted && rec.granted.has(file)) || this._sheetUses(rec, file));
   }
   // o que o jogador vê da ficha dele (sem as notas do mestre e sem a lista de quem pode escolher)
   _sheetFor(rec) {

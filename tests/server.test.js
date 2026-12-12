@@ -584,3 +584,131 @@ test('modelo da ficha: fórmulas, blocos validados, modo livre e rolagem pelo ch
   storage.removePlayer(f.world.id, reg.id);
   assert.deepEqual(storage.getWorld(f.world.id).characters[0].players, []);
 });
+
+async function assetStatus(f, player, file) {
+  const response = await fetch(`http://127.0.0.1:${f.port}/campaign/asset/${file}?session=${player.assetToken}`);
+  await response.arrayBuffer();
+  return response.status;
+}
+
+test('ícones enviados pelo jogador não concedem acesso a imagens secretas', async (t) => {
+  const f = await fixture(t);
+  const alice = await f.join('Alice');
+  const secret = storage.addAsset(f.world.id, { name: 'segredo.png', data: png });
+  const portrait = storage.addAsset(f.world.id, { name: 'retrato.png', data: png });
+  const allowed = storage.addAsset(f.world.id, { name: 'icone-liberado.png', data: png });
+  storage.saveComp(f.world.id, 'character', { id: 'alice', name: 'Alice', portrait: portrait.file, players: [alice.you.playerId],
+    items: [{ id: 'item-1', name: 'Original', icon: 'img:' + allowed.file }], gmNotes: 'Segredo da ficha' });
+  storage.saveScene(f.world.id, { id: 'cena-1', layers: [{ id: 'segredo', asset: secret.file, gmOnly: true }] });
+  f.host.reloadWorld();
+  f.host.compChanged('character');
+  await ack(alice.socket, 'player:setup', { character: 'alice' });
+  const mine = (await ack(alice.socket, 'sheet:mine', null)).character;
+  assert.equal(await assetStatus(f, alice, secret.file), 403);
+  for (const key of ['items', 'abilities']) {
+    const result = await ack(alice.socket, 'sheet:update', { character: { ...mine, name: 'Não deve ser salvo', [key]: [{ id: 'forjado', name: 'Forjado', icon: 'img:' + secret.file }] } });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /imagem.*não foi liberada/);
+    assert.equal(await assetStatus(f, alice, secret.file), 403);
+    assert.equal(storage.getWorld(f.world.id).characters[0].name, 'Alice');
+  }
+  const result = await ack(alice.socket, 'sheet:update', { character: { ...mine, notes: 'Editável',
+    items: [{ ...mine.items[0], qty: 2 }, { id: 'item-2', name: 'Permitido', icon: 'img:' + portrait.file }],
+    abilities: [{ id: 'hab-1', name: 'Também permitido', icon: 'img:' + allowed.file }] } });
+  assert.equal(result.ok, true);
+  assert.equal(result.character.items[0].qty, 2);
+  assert.equal(result.character.notes, 'Editável');
+  assert.equal(await assetStatus(f, alice, allowed.file), 200);
+  assert.equal(storage.getWorld(f.world.id).characters[0].gmNotes, 'Segredo da ficha');
+});
+
+test('modelo libera somente os ativos referenciados no modo de ficha em uso', async (t) => {
+  const f = await fixture(t);
+  const alice = await f.join('Alice');
+  const bob = await f.join('Bob');
+  const standard = storage.addAsset(f.world.id, { name: 'modelo-padrao.png', data: png });
+  const custom = storage.addAsset(f.world.id, { name: 'modelo-custom.png', data: png });
+  const dynamic = storage.addAsset(f.world.id, { name: 'recurso-1.png', data: png });
+  const secret = storage.addAsset(f.world.id, { name: 'segredo-nao-citado.png', data: png });
+  storage.saveComp(f.world.id, 'character', { id: 'alice', name: 'Alice', players: [alice.you.playerId] });
+  const sheet = storage.getWorld(f.world.id).sheet;
+  sheet.layout.blocks = [{ id: 'img', type: 'image', x: 0, y: 0, w: 100, h: 100, p: { file: standard.file } }];
+  sheet.custom = { on: true, html: '<img id="brasao">', css: `/* hidro-assets: ${dynamic.file} */`,
+    js: `document.getElementById('brasao').src=hidro.asset('${custom.file}'); // https://exemplo.test/${secret.file}` };
+  storage.saveSheet(f.world.id, sheet);
+  f.host.compChanged('character');
+  await ack(alice.socket, 'player:setup', { character: 'alice' });
+  assert.equal(await assetStatus(f, alice, custom.file), 200);
+  assert.equal(await assetStatus(f, alice, dynamic.file), 200);
+  assert.equal(await assetStatus(f, alice, standard.file), 403);
+  assert.equal(await assetStatus(f, alice, secret.file), 403);
+  assert.equal(await assetStatus(f, bob, custom.file), 403);
+  storage.saveSheet(f.world.id, { ...sheet, custom: { ...sheet.custom, on: false } });
+  f.host.compChanged('sheet');
+  assert.equal(await assetStatus(f, alice, standard.file), 200);
+  assert.equal(await assetStatus(f, alice, custom.file), 403);
+  assert.equal(await assetStatus(f, alice, dynamic.file), 403);
+});
+
+test('excluir ativo preserva referências de fichas, catálogo, tokens e os dois modelos', async (t) => {
+  const f = await fixture(t);
+  const image = storage.addAsset(f.world.id, { name: 'em-uso.png', data: png });
+  const originalSheet = storage.getWorld(f.world.id).sheet;
+  const cases = [
+    ['retrato', () => storage.saveComp(f.world.id, 'character', { id: 'c', name: 'Retrato', portrait: image.file }), () => storage.deleteComp(f.world.id, 'character', 'c')],
+    ['ícone de item da ficha', () => storage.saveComp(f.world.id, 'character', { id: 'c', name: 'Inventário', items: [{ name: 'Item', icon: 'img:' + image.file }] }), () => storage.deleteComp(f.world.id, 'character', 'c')],
+    ['ícone de habilidade da ficha', () => storage.saveComp(f.world.id, 'character', { id: 'c', name: 'Habilidades', abilities: [{ name: 'Habilidade', icon: 'img:' + image.file }] }), () => storage.deleteComp(f.world.id, 'character', 'c')],
+    ['item do catálogo', () => storage.saveComp(f.world.id, 'item', { id: 'i', name: 'Catálogo', icon: 'img:' + image.file }), () => storage.deleteComp(f.world.id, 'item', 'i')],
+    ['habilidade do catálogo', () => storage.saveComp(f.world.id, 'ability', { id: 'a', name: 'Catálogo', icon: 'img:' + image.file }), () => storage.deleteComp(f.world.id, 'ability', 'a')],
+    ['token', () => storage.saveScene(f.world.id, { id: 'cena-1', name: 'Token', tokens: [{ id: 't', img: image.file }] }), () => storage.saveScene(f.world.id, { id: 'cena-1' })],
+    ['modelo padrão inativo', () => storage.saveSheet(f.world.id, { ...originalSheet, custom: { on: true }, layout: { ...originalSheet.layout, blocks: [{ id: 'i', type: 'image', p: { file: image.file } }] } }), () => storage.saveSheet(f.world.id, originalSheet)],
+    ['modelo custom inativo', () => storage.saveSheet(f.world.id, { ...originalSheet, custom: { on: false, js: `hidro.asset('${image.file}')` } }), () => storage.saveSheet(f.world.id, originalSheet)],
+    ['cartão em gatilho', () => storage.saveScene(f.world.id, { id: 'cena-1', triggers: [{ id: 'tr', name: 'Cartão', x: 0, y: 0, w: 100, h: 100, actions: [{ type: 'html', js: `hidro.asset('${image.file}')` }] }] }), () => storage.saveScene(f.world.id, { id: 'cena-1' })],
+  ];
+  for (const [name, setup, clear] of cases) {
+    setup();
+    assert.throws(() => storage.deleteAsset(f.world.id, image.file), /em uso/, name);
+    assert.ok(storage.assetPath(f.world.id, image.file), name);
+    clear();
+  }
+  assert.equal(storage.deleteAsset(f.world.id, image.file), true);
+  assert.equal(storage.assetPath(f.world.id, image.file), null);
+});
+
+test('referências de código aceitam somente arquivos locais declarados pelo mestre', () => {
+  const refs = require('../backend/asset-references');
+  const result = refs.codeAssets("hidro.asset('um.png'); hidro.asset(\"dois.webp\"); hidro.asset(`tres.gif`); hidro.asset(nome);", '<!-- hidro-assets: quatro.jpg, cinco.png -->', '/* hidro-assets: seis.ogg */', '{{ img:sete.png }}', "hidro.asset('../segredo.png'); // https://externo.test/nao-liberado.png");
+  assert.deepEqual([...result].sort(), ['um.png', 'dois.webp', 'tres.gif', 'quatro.jpg', 'cinco.png', 'seis.ogg', 'sete.png'].sort());
+});
+
+test('ficha custom recebe dados e endereço de ativo antes do JavaScript do mestre', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../frontend/shared/sheetframe.js'), 'utf8');
+  const outer = { window: { addEventListener() {} }, document: { currentScript: { src: 'http://localhost/shared/sheetframe.js' } }, URL };
+  vm.runInNewContext(src, outer);
+  const name = '</script><script>throw new Error("injetado")</script>';
+  const html = outer.window.HidroSheetFrame.buildDoc({ html: '<img id="brasao">', js: "window.testResult={name:hidro.get('name'),asset:hidro.asset('brasao.png')};" }, { data: { character: { name } }, assetTpl: '/campaign/asset/__X__?session=teste' });
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 2);
+  const inner = { parent: { postMessage() {} }, addEventListener() {}, document: { readyState: 'loading', addEventListener() {} } };
+  inner.window = inner;
+  for (const script of scripts) vm.runInNewContext(script[1], inner);
+  assert.equal(inner.testResult.name, name);
+  assert.equal(inner.testResult.asset, '/campaign/asset/brasao.png?session=teste');
+});
+
+test('cartão libera referências JavaScript só para o destinatário do gatilho', async (t) => {
+  const f = await fixture(t);
+  const alice = await f.join('Alice');
+  const bob = await f.join('Bob');
+  const image = storage.addAsset(f.world.id, { name: 'imagem-do-cartao.png', data: png });
+  storage.saveScene(f.world.id, { id: 'cena-1', tokens: [{ id: 'alice', owner: identity.ownerOf(alice.you), x: 25, y: 25 }],
+    triggers: [{ id: 'cartao', name: 'Cartão', x: 0, y: 0, w: 100, h: 100, when: 'click', audience: 'self', repeat: 'always',
+      actions: [{ type: 'html', html: '<img id="imagem">', js: `document.getElementById('imagem').src=hidro.asset('${image.file}')` }] }] });
+  f.host.reloadWorld();
+  assert.equal(await assetStatus(f, alice, image.file), 403);
+  const result = await ack(alice.socket, 'area:click', { x: 25, y: 25 });
+  assert.equal(result.fired, 1);
+  assert.equal(await assetStatus(f, alice, image.file), 200);
+  assert.equal(await assetStatus(f, bob, image.file), 403);
+});

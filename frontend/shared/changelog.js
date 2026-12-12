@@ -2,6 +2,17 @@
 // Ao lançar uma versão: suba "version" no package.json e acrescente a entrada no TOPO desta lista.
 window.HIDRO_CHANGELOG = [
   {
+    version: '0.18.1',
+    date: '2026-12-12',
+    title: 'Imagens das fichas e permissões',
+    items: [
+      'Trocar o ícone de um item não libera imagens secretas da campanha',
+      'Retratos, ícones, tokens, cartões e imagens dos modelos em uso são protegidos contra exclusão',
+      'Imagens dos modelos padrão e custom são liberadas só para quem usa a ficha',
+      'A ficha custom já recebe os dados e endereços das imagens ao iniciar seu JavaScript',
+    ],
+  },
+  {
     version: '0.18.0',
     date: '2026-12-12',
     title: 'Ficha custom com HTML, CSS e JavaScript',

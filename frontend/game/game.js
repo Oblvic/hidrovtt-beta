@@ -118,7 +118,21 @@ function joinTable(reconnecting) {
     if (reconnecting) chat.add({ system: true, text: 'Conexão restabelecida.' });
   });
 }
-socket.on('connect', () => { if (joined) joinTable(true); });
+socket.on('connect', () => {
+  if (joined) joinTable(true);
+  HidroSheet.setOnline();
+  // ficha aberta durante a queda: pega o estado atual (pode ter mudado enquanto estava fora)
+  setTimeout(() => {
+    if (!mySheet || !joined) return;
+    ask('sheet:mine', null).then((res) => {
+      const w = HidroSheet.get(HidroSheet.openIds[0]);
+      if (!res || !res.ok || !w) return;
+      if (!res.character) { w.close(); return; }
+      mySheet = { synced: res.character, tpl: res.sheet };
+      w.update(res.character, res.sheet);
+    });
+  }, 900);
+});
 
 /* ================= Dicas e avisos ================= */
 function note(msg) {
@@ -261,6 +275,8 @@ const chat = HidroChatUI.create({
   players: () => players,
   emit: (payload) => socket.emit('chat', payload),
   local: () => ({ from: me ? me.name : 'Você', color: me ? me.color : '#5ab4ff' }),
+  assetUrl: (f) => assetSrc(f),
+  onAdd: (m) => HidroSheet.onChat(m),
   note,
 });
 socket.on('chat', chat.add);
@@ -371,30 +387,64 @@ $('#setup-cancel').onclick = () => ($('#setup').hidden = true);
 
 /* ================= Minha ficha ================= */
 // O jogador vê e edita a ficha que está usando; o mestre vê as mudanças na hora.
+// pedido ao servidor com prazo (se a conexão cair, a ficha recebe um erro claro em vez de ficar esperando)
+const ask = (event, data) => new Promise((resolve) => {
+  if (!socket.connected) return resolve({ ok: false, error: { code: 'conexao', message: 'Sem conexão com a mesa.' } });
+  socket.timeout(10000).emit(event, data, (err, res) => resolve(err ? { ok: false, error: { code: 'tempo_esgotado', message: 'A mesa não respondeu a tempo.' } } : res || { ok: false, error: { code: 'desconhecido', message: 'Sem resposta.' } }));
+});
+let mySheet = null; // { synced: última versão confirmada pelo servidor, tpl }
+// quem executa os pedidos da ficha do jogador: sempre o servidor, que confere se a ficha é dele
+const playerHost = {
+  role: 'jogador',
+  get viewer() { return me ? { role: 'player', id: me.playerId, name: me.player } : null; },
+  online: () => socket.connected && joined,
+  ops: async (ops, meta) => {
+    const r = await ask('sheet:ops', { id: mySheet && mySheet.synced.id, ops, mode: meta && meta.mode });
+    if (r.ok && mySheet) mySheet.synced = r.character;
+    return r;
+  },
+  roll: (spec, options) => ask('sheet:roll', { spec, options }),
+  catalog: async () => {
+    const r = await ask('sheet:catalog', { characterId: mySheet && mySheet.synced.id });
+    if (!r.ok) return { item: [], ability: [] };
+    const out = { item: r.items, ability: r.abilities };
+    for (const [kind, T] of Object.entries(HidroSheetDefault.TRAITS)) out[kind] = r[T.list] || [];
+    return out;
+  },
+};
 function openMySheet(toggle) {
   if (!joined) return;
   if (toggle && HidroSheet.openIds.length) return HidroSheet.closeAll();
   socket.emit('sheet:mine', null, (res) => {
     if (!res || !res.ok) return;
     if (!res.character) return note('Escolha uma ficha para jogar (Esc → Personagem e cor).');
+    mySheet = { synced: res.character, tpl: res.sheet };
     HidroSheet.open({
       character: res.character, template: res.sheet, gm: false, editable: true,
       assetUrl: assetSrc,
-      onRoll: ({ formula, label, shift }) => chat.post(`/r ${formula} ${label}`.trim(), undefined, shift ? 'gm' : undefined),
+      host: playerHost,
       onError: (m) => note('Ficha: ' + m),
-      onChange: (c) => socket.emit('sheet:update', { character: c }, (r) => { if (r && !r.ok) note(r.error || 'Não consegui salvar a ficha'); }),
-      onClose: () => $('#my-sheet').classList.remove('active'),
+      // a ficha nativa manda só o que mudou (o servidor aplica na versão mais nova; nada de sobrescrever tudo)
+      onChange: async (c) => {
+        if (!mySheet) return;
+        const ops = HidroCharCore.diff(mySheet.synced, c, mySheet.tpl);
+        if (!ops.length) return;
+        const r = await playerHost.ops(ops);
+        if (!r.ok) note('Ficha: ' + r.error.message);
+      },
+      onClose: () => { $('#my-sheet').classList.remove('active'); mySheet = null; },
     });
     $('#my-sheet').classList.add('active');
   });
 }
 $('#my-sheet').onclick = () => openMySheet(true);
-// o mestre mudou a ficha (ou o modelo, ou tirou a ficha de você)
+// a ficha mudou fora daqui (mestre, outra aba, modelo novo) ou o mestre tirou a ficha de você
 socket.on('sheet', ({ sheet, character }) => {
   const open = HidroSheet.openIds[0];
   const w = open && HidroSheet.get(open);
   if (!w) return;
   if (!character || character.id !== open) { w.close(); if (!character) note('O mestre tirou essa ficha de você'); return; }
+  if (mySheet) mySheet = { synced: character, tpl: sheet || mySheet.tpl };
   w.update(character, sheet);
 });
 // fichas liberadas para você mudaram
@@ -441,7 +491,9 @@ function enterTable(res) {
   hotbar.render();
   setTool('select');
   setScene(res.scene);
-  requestAnimationFrame(() => map.fit());
+  // ao entrar: zoom normal e mapa no centro
+  requestAnimationFrame(() => map.home());
+  setTimeout(() => map.home(), 250);
 }
 socket.on('scene', setScene);
 // o que um gatilho revelou para você (imagem, cartão do mestre ou efeito sonoro)
@@ -451,6 +503,7 @@ socket.on('token', ({ id, x, y }) => { map.moveToken(id, x, y); syncSound(); });
 socket.on('server:closing', () => { sound.stopAll(); chat.add({ system: true, text: 'O mestre fechou a mesa.' }); });
 socket.on('server:error', (data) => note(data.text));
 socket.on('disconnect', (reason) => {
+  HidroSheet.setOnline();
   joining = false;
   $('#setup').hidden = true;
   me = null;

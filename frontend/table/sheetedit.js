@@ -31,7 +31,7 @@
       const base = o.sample ? clone(o.sample) : { name: 'Personagem de exemplo', subtitle: 'Classe · nível 1', color: '#5ab4ff', kind: 'pc' };
       base.attrs = base.attrs || {}; base.res = base.res || {}; base.fields = base.fields || {};
       for (const a of T.attrs) if (base.attrs[a.key] == null) base.attrs[a.key] = a.def;
-      for (const r of T.res) if (!base.res[r.key]) base.res[r.key] = { cur: Math.max(1, Math.ceil(r.max * 0.6)), max: r.max };
+      for (const r of T.res) if (!base.res[r.key]) base.res[r.key] = { cur: r.empty ? 0 : Math.max(1, Math.ceil(r.max * 0.6)), max: r.max };
       if (base.fields.nivel == null) base.fields.nivel = 3;
       base.skills = base.skills || {}; base.saves = base.saves || {};
       if (!o.sample) { base.skills.furtividade = 1; base.skills.percepcao = 2; base.saves.des = 1; }
@@ -41,7 +41,7 @@
         { id: 'ex-3', name: 'Corda (15 m)', tag: 'Equipamento', icon: 'corda', qty: 1 },
       ];
       base.abilities = base.abilities && base.abilities.length ? base.abilities : [
-        { id: 'ex-4', name: 'Bola de fogo', tag: 'Magia', icon: 'fogo', dice: '8d6', cost: '3º círculo', range: '45 m', details: 'Explosão de 6 m' },
+        { id: 'ex-4', name: 'Bola de fogo', tag: 'Magia', icon: 'fogo', dice: '8d6', cost: 'nível 3', range: '45 m', details: 'Explosão de 6 m' },
         { id: 'ex-5', name: 'Segundo fôlego', tag: 'Talento', icon: 'cura', dice: '1d10', attr: '', mod: 3, cost: '1 ação bônus' },
       ];
       return base;
@@ -88,14 +88,19 @@
         <div class="sc-edit">
           <div class="sc-bar"><nav class="sc-tabs"></nav><span class="se-grow"></span>
             <label class="sc-size">Largura <input type="number" data-cs="w" /></label><label class="sc-size">Altura <input type="number" data-cs="h" /></label>
-            <button class="btn" data-cact="example">Inserir exemplo</button></div>
+            <select class="sc-ex" data-cact="example"><option value="">Exemplos…</option>${HidroSheetExamples.list.map(([k, e]) => `<option value="${k}">${esc(e.name)}</option>`).join('')}</select></div>
           <div class="sc-area"><pre class="sc-gutter"></pre><textarea class="sc-text" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea></div>
           <div class="sc-help" hidden></div>
         </div>
         <div class="sc-prev">
-          <div class="sc-pbar"><b>Prévia</b><span>com uma ficha de exemplo · as rolagens aparecem aqui embaixo</span><span class="se-grow"></span><button class="btn" data-cact="refresh">Atualizar</button></div>
+          <div class="sc-pbar"><b>Prévia</b><span class="sc-badge" title="Na prévia a ficha usa um personagem de demonstração. Nada é gravado e nada vai para o chat.">demonstração · nada é gravado</span><span class="sc-conn" data-st="wait"><i></i><span>carregando</span></span><span class="se-grow"></span>
+            <select class="sc-role" title="Ver a prévia como"><option value="previa">como mestre</option><option value="jogador">como jogador</option><option value="observador">como observador</option></select>
+            <button class="btn" data-cact="reset" title="Volta o personagem de demonstração ao começo">Reiniciar</button><button class="btn" data-cact="refresh">Atualizar</button></div>
           <div class="sc-stage"><div class="sc-fit"><div class="sc-host"></div></div></div>
-          <div class="sc-status"></div>
+          <div class="sc-dock">
+            <nav class="sc-dtabs"><button data-dock="console" class="on">Console <i class="sc-nerr"></i></button><button data-dock="data">Dados recebidos</button><button data-dock="schema">Esquema do sistema</button><span class="se-grow"></span><button class="sc-clear" title="Limpar o console">Limpar</button></nav>
+            <div class="sc-dpane"><ol class="sc-console"></ol><pre class="sc-json" hidden></pre></div>
+          </div>
         </div>
       </div>`;
     const $q = (s) => w.body.querySelector(s);
@@ -131,22 +136,12 @@
       fitEl.style.width = L.w * s + 'px';
       fitEl.style.height = L.h * s + 'px';
       canvas.style.cssText = `width:${L.w}px;height:${L.h}px;transform:scale(${s});${B().themeStyle(L.theme)}`;
-      canvas.className = 'se-canvas sb-canvas';
+      canvas.className = 'se-canvas sb-canvas' + (L.transparent ? ' sb-clear' : '') + (L.ornate ? ' sb-ornate' : '');
       const d = HidroFormula.derive(S, T);
       const x = { c: S, tpl: T, d, ed: false, assetUrl: o.assetUrl, canPortrait: false, entryList: entryStub };
       canvas.innerHTML = L.blocks.map((b, i) => `<div class="sb sbk-${esc(b.type)} se-blk${b.id === sel ? ' sel' : ''}" data-bid="${esc(b.id)}" style="${B().boxStyle(b, i)}">${B().render(b, x)}${b.id === sel ? handles() : ''}</div>`).join('');
     }
     const handles = () => ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i class="se-h ${h}" data-h="${h}"></i>`).join('');
-    function previewSet(path, value, how) {
-      const parts = String(path).split('.');
-      const root = parts[0];
-      if (how === 'cycle') { const cur = Number((S[root] || {})[parts[1]]) || 0; (S[root] = S[root] || {})[parts[1]] = (cur + 1) % 3; }
-      else if (['attrs', 'skills', 'saves', 'fields'].includes(root) && parts.length === 2) (S[root] = S[root] || {})[parts[1]] = value;
-      else if (root === 'res' && parts.length === 3) { S.res[parts[1]] = { ...(S.res[parts[1]] || {}), [parts[2]]: Number(value) || 0 }; }
-      else if (['name', 'subtitle', 'notes'].includes(root)) S[root] = String(value);
-      if (frameApi) frameApi.push();
-    }
-
     /* ---------- arrastar e redimensionar ---------- */
     const gridN = (v, alt) => (snap && !alt ? Math.round(v / 10) * 10 : Math.round(v));
     canvas.addEventListener('pointerdown', (e) => {
@@ -239,7 +234,7 @@
       const col = {
         attrs: `<input data-f="abbr" class="xs" maxlength="6" placeholder="sigla" value="${esc(x.abbr)}" /><input data-f="def" type="number" class="xs" title="Valor inicial" value="${x.def}" /><input data-f="roll" class="wide" placeholder="Teste (padrão das regras)" value="${esc(x.roll)}" />`,
         skills: `<select data-f="attr">${T.attrs.map((a) => `<option value="${esc(a.key)}"${x.attr === a.key ? ' selected' : ''}>${esc(a.abbr || a.name)}</option>`).join('')}</select><input data-f="roll" class="wide" placeholder="Rolagem (padrão das regras)" value="${esc(x.roll)}" />`,
-        res: `<input data-f="max" type="number" class="xs" title="Máximo inicial" value="${x.max}" /><input data-f="color" type="color" value="${esc(x.color)}" />`,
+        res: `<input data-f="max" type="number" class="xs" title="Máximo inicial" value="${x.max}" /><input data-f="color" type="color" value="${esc(x.color)}" /><label class="se-empty" title="Fichas novas começam com 0 (ex.: inspiração, testes contra a morte)"><input data-f="empty" type="checkbox" ${x.empty ? 'checked' : ''} /> vazio</label>`,
         fields: `<select data-f="type">${[['text', 'Texto'], ['number', 'Número'], ['long', 'Texto longo']].map(([k, n]) => `<option value="${k}"${x.type === k ? ' selected' : ''}>${n}</option>`).join('')}</select>`,
         stats: `<input data-f="formula" class="wide" placeholder="ex.: 2+floor((nivel-1)/4)" value="${esc(x.formula)}" />`,
       }[sec];
@@ -274,7 +269,10 @@
     function paneLook() {
       const L = T.layout;
       pane.innerHTML = `<div class="se-xy">${field('Largura da folha', `<input type="number" data-look="w" value="${L.w}" />`)}${field('Altura da folha', `<input type="number" data-look="h" value="${L.h}" />`)}</div>
-        <h4 class="se-h4">Cores</h4><div class="se-colors">${[['bg', 'Fundo'], ['panel', 'Painéis'], ['line', 'Bordas'], ['accent', 'Destaque'], ['text', 'Texto'], ['muted', 'Texto fraco']].map(([k, n]) => field(n, `<input type="color" data-theme="${k}" value="${esc(L.theme[k])}" />`)).join('')}</div>
+        <h4 class="se-h4">Cores</h4>
+        <label><input type="checkbox" data-transparent ${L.transparent ? 'checked' : ''} /> Fundo transparente</label>
+        <label><input type="checkbox" data-ornate ${L.ornate ? 'checked' : ''} /> Ornamentos (molduras e brasões)</label>
+        <div class="se-colors">${[['bg', 'Fundo'], ['panel', 'Painéis'], ['line', 'Bordas'], ['accent', 'Destaque'], ['text', 'Texto'], ['muted', 'Texto fraco']].map(([k, n]) => field(n, `<input type="color" data-theme="${k}" value="${esc(L.theme[k])}" />`)).join('')}</div>
         <p class="hint">A folha é escalada para caber na janela do jogador, então o tamanho aqui só define a proporção.</p>`;
     }
     function wirePane() {
@@ -294,9 +292,10 @@
       // dados
       pane.querySelectorAll('.se-row').forEach((row) => {
         const list = T[row.dataset.sec], i = Number(row.dataset.i), item = list[i];
-        row.querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener(inp.tagName === 'SELECT' || inp.type === 'color' ? 'change' : 'input', () => {
+        row.querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener(inp.tagName === 'SELECT' || inp.type === 'color' || inp.type === 'checkbox' ? 'change' : 'input', () => {
           push();
           const f = inp.dataset.f;
+          if (inp.type === 'checkbox') { if (inp.checked) item[f] = true; else delete item[f]; drawCanvas(); return; }
           item[f] = inp.type === 'number' ? Math.round(Number(inp.value) || 0) : inp.value;
           if (f === 'name' && !String(inp.value).trim()) return;
           drawCanvas();
@@ -320,6 +319,10 @@
       }));
       // aparência
       pane.querySelectorAll('[data-look]').forEach((inp) => inp.addEventListener('input', () => { push(); T.layout[inp.dataset.look] = Math.max(200, Math.min(3000, Math.round(Number(inp.value) || 0))); drawCanvas(); }));
+      const background = pane.querySelector('[data-transparent]');
+      if (background) background.onchange = () => { push(); T.layout.transparent = background.checked; drawCanvas(); };
+      const ornate = pane.querySelector('[data-ornate]');
+      if (ornate) ornate.onchange = () => { push(); T.layout.ornate = ornate.checked; drawCanvas(); };
       pane.querySelectorAll('[data-theme]').forEach((inp) => inp.addEventListener('input', () => { push(); T.layout.theme[inp.dataset.theme] = inp.value; drawCanvas(); }));
     }
     function remember() { drawPane.open = [...pane.querySelectorAll('details')].map((d, i) => (d.open ? i : -1)).filter((i) => i >= 0); }
@@ -371,7 +374,7 @@
       if (!confirm('Voltar a ficha padrão ao layout que vem com o programa? (A ficha custom não é apagada.)')) return;
       push(true);
       const keep = T.custom;
-      T = clone(HidroSheetDefault.DEFAULT); T.custom = keep;
+      T = clone(HidroSheetDefault.forSystem(typeof table !== 'undefined' && table ? table.system : '')); T.custom = keep;
       sel = null; S = mkSample(); drawAll();
     };
     bar('cancel').onclick = () => { if (dirty && !confirm('Fechar sem salvar as mudanças?')) return; w.close(); };
@@ -417,14 +420,51 @@
       if (on === !!T.custom.on) return;
       push(true);
       T.custom.on = on;
-      if (on && !T.custom.html.trim() && !T.custom.js.trim()) Object.assign(T.custom, HidroSheetDefault.CUSTOM_EXAMPLE);
+      if (on && !T.custom.html.trim() && !T.custom.js.trim()) { const ex = HidroSheetExamples.classica; Object.assign(T.custom, { html: ex.html, css: ex.css, js: ex.js, w: ex.w, h: ex.h }); }
       if (on) mode = 'custom';
       drawAll();
       note(on ? 'As fichas vão usar a ficha custom (salve para valer)' : 'As fichas vão usar a ficha padrão (salve para valer)');
     }));
 
     /* ---------- ficha custom: editor de código + prévia ---------- */
-    const area = $q('.sc-text'), gutter = $q('.sc-gutter'), cstatus = $q('.sc-status');
+    const area = $q('.sc-text'), gutter = $q('.sc-gutter');
+    let dock = 'console', nerr = 0, previewRole = 'previa';
+    const consoleEl = $q('.sc-console');
+    // console do editor: erros, console.log da ficha, pedidos e respostas
+    function clog(level, text) {
+      const li = document.createElement('li');
+      li.className = 'lv-' + level;
+      li.innerHTML = `<time>${new Date().toLocaleTimeString('pt-BR')}</time><span></span>`;
+      li.lastChild.textContent = text;
+      consoleEl.appendChild(li);
+      while (consoleEl.children.length > 300) consoleEl.firstChild.remove();
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+      if (level === 'error') { nerr++; $q('.sc-nerr').textContent = nerr; }
+    }
+    const conn = (st, text) => { const e = $q('.sc-conn'); e.dataset.st = st; e.lastChild.textContent = text; };
+    function drawDock() {
+      w.body.querySelectorAll('[data-dock]').forEach((b) => b.classList.toggle('on', b.dataset.dock === dock));
+      consoleEl.hidden = dock !== 'console';
+      const pre = $q('.sc-json');
+      pre.hidden = dock === 'console';
+      if (dock === 'data') pre.textContent = '// vtt.dados — o que a ficha recebe agora\n' + JSON.stringify(HidroCharCore.view(S, T, { assetUrl: o.assetUrl, role: previewRole }), null, 2);
+      if (dock === 'schema') pre.textContent = '// vtt.entrada.esquema()\n' + JSON.stringify(HidroCharCore.schema(T), null, 2) + '\n\n// vtt.permissoes (' + previewRole + ')\n' + JSON.stringify(HidroCharCore.perms(previewRole, HidroCharCore.normTpl(T)), null, 2);
+    }
+    w.body.querySelectorAll('[data-dock]').forEach((b) => (b.onclick = () => { dock = b.dataset.dock; drawDock(); }));
+    $q('.sc-clear').onclick = () => { consoleEl.innerHTML = ''; nerr = 0; $q('.sc-nerr').textContent = ''; };
+    $q('.sc-role').onchange = (e) => { previewRole = e.target.value; clog('info', `Prévia agora ${e.target.selectedOptions[0].textContent}.`); preview(); };
+    function copyText(text, btn) {
+      text = String(text);
+      const done = (ok) => { if (!btn) return; const t = btn.textContent; btn.textContent = ok ? 'Copiado ✓' : 'Não deu'; setTimeout(() => (btn.textContent = t), 1200); };
+      const fallback = () => {
+        const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.appendChild(ta); ta.select();
+        let ok = false; try { ok = document.execCommand('copy'); } catch {}
+        ta.remove(); done(ok);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => done(true), fallback);
+      else fallback();
+    }
     let ctab = 'html', ctimer = null;
     function drawCode() {
       $q('.sc-tabs').innerHTML = CODE_TABS.map(([k, n]) => `<button data-ctab="${k}" class="${ctab === k ? 'on' : ''}">${n}${k !== 'help' && T.custom[k] ? `<i>${T.custom[k].split('\n').length}</i>` : ''}</button>`).join('');
@@ -432,11 +472,26 @@
       const help = ctab === 'help';
       $q('.sc-area').hidden = help;
       $q('.sc-help').hidden = !help;
-      if (help) $q('.sc-help').innerHTML = HidroSheetFrame.HELP;
+      if (help) {
+        const box = $q('.sc-help');
+        const full = box.dataset.ref === '1';
+        box.innerHTML = `<div class="sc-help-bar"><button class="btn sc-help-ref">${full ? '← Guia rápido' : 'Referência completa'}</button><button class="btn sc-copy-all">Copiar tudo</button></div>` + (full ? HidroSheetHelp.htmlRef() : HidroSheetHelp.html());
+        box.scrollTop = 0;
+        box.querySelectorAll('pre').forEach((pre) => {
+          const b = document.createElement('button');
+          b.className = 'sc-copy'; b.textContent = 'Copiar'; b.title = 'Copiar este código';
+          const code = pre.textContent;
+          b.onclick = () => copyText(code, b);
+          pre.classList.add('sc-pre'); pre.appendChild(b);
+        });
+        box.querySelector('.sc-copy-all').onclick = (e) => copyText(full ? HidroSheetHelp.ref : HidroSheetHelp.md, e.currentTarget);
+        // alterna entre o guia simples e a referência completa
+        box.querySelector('.sc-help-ref').onclick = () => { box.dataset.ref = full ? '' : '1'; drawCode(); };
+      }
       else if (area.dataset.tab !== ctab) {
         area.value = T.custom[ctab] || '';
         area.dataset.tab = ctab;
-        area.placeholder = { html: '<div class="ficha">…</div>', css: '.ficha { … }', js: 'hidro.onData((d) => { … })' }[ctab];
+        area.placeholder = { html: '<div class="ficha">…</div>', css: '.ficha { … }', js: 'const vtt = HidroVTT.conectar({ aoAtualizar(dados) { … } });' }[ctab];
         gutterSync();
       }
       $q('[data-cs="w"]').value = T.custom.w;
@@ -484,15 +539,24 @@
       dirty = true; fitPreview();
     }));
     w.body.querySelectorAll('[data-cs]').forEach((inp) => inp.addEventListener('keydown', (e) => e.stopPropagation()));
-    w.body.querySelectorAll('[data-cact]').forEach((b) => (b.onclick = () => {
-      if (b.dataset.cact === 'example') {
-        if ((T.custom.html || T.custom.css || T.custom.js).trim() && !confirm('Trocar o código atual pelo exemplo?')) return;
-        push(true);
-        Object.assign(T.custom, HidroSheetDefault.CUSTOM_EXAMPLE);
-        area.dataset.tab = '';
-      }
-      drawCode();
-    }));
+    w.body.querySelectorAll('[data-cact]').forEach((b) => {
+      const go = () => {
+        const a = b.dataset.cact;
+        if (a === 'example') {
+          const ex = HidroSheetExamples[b.value];
+          b.value = '';
+          if (!ex) return;
+          if ((T.custom.html || T.custom.css || T.custom.js).trim() && !confirm(`Trocar o código atual pelo exemplo "${ex.name}"?`)) return;
+          push(true);
+          Object.assign(T.custom, { html: ex.html, css: ex.css, js: ex.js, w: ex.w, h: ex.h });
+          area.dataset.tab = '';
+          dirty = true;
+        }
+        if (a === 'reset') { S = mkSample(); clog('info', 'Personagem de demonstração reiniciado.'); }
+        drawCode();
+      };
+      if (b.tagName === 'SELECT') b.onchange = go; else b.onclick = go;
+    });
     function fitPreview() {
       const st = $q('.sc-stage'), fitP = $q('.sc-fit'), host = $q('.sc-host');
       const s = Math.max(0.3, Math.min(1, (st.clientWidth - 24) / T.custom.w));
@@ -500,33 +564,62 @@
       fitP.style.width = T.custom.w * s + 'px';
       fitP.style.height = T.custom.h * s + 'px';
     }
+    // prévia: a mesma ponte das fichas de verdade, mas o "host" só mexe no personagem de demonstração
+    const previewHost = {
+      get role() { return previewRole; },
+      viewer: { role: 'preview', id: null, name: 'Prévia' },
+      character: () => S, template: () => T, assetUrl: o.assetUrl, online: () => true,
+      catalog: async () => {
+        const cat = o.getCatalog ? await o.getCatalog() : { item: [], ability: [] };
+        return previewRole === 'jogador' ? { item: (cat.item || []).filter((e) => e.shared), ability: (cat.ability || []).filter((e) => e.shared) } : cat;
+      },
+      async ops(ops) {
+        const cat = await previewHost.catalog();
+        const r = HidroCharCore.apply(S, T, ops, { role: previewRole, catalog: cat });
+        if (!r.ok) return r;
+        S = r.character;
+        for (const rl of r.rolls) previewHost.roll(rl.spec, { label: rl.label });
+        for (const an of r.announce) clog('info', `💬 ${S.name} ${String(an.text).replace('|', ' — ')}`);
+        if (dock !== 'console') drawDock();
+        return { ok: true, character: S, results: r.results };
+      },
+      async roll(spec, opts) {
+        const q = HidroCharCore.roll(spec, S, T, opts || {});
+        if (!q.ok) return q;
+        const r = HidroDice.roll(q.formula);
+        if (!r) return { ok: false, error: { code: 'valor_invalido', message: `Não entendi a rolagem "${q.formula}".` } };
+        const roll = { ...r, label: q.label };
+        clog('roll', `🎲 ${q.label || 'Rolagem'}: ${q.formula} = ${r.total}${opts && (opts.mode === 'mestre' || opts.mode === 'gm') ? ' (só mestre)' : ''}`);
+        if (frameApi) frameApi.event('roll:result', { ref: null, total: r.total, formula: r.formula, label: q.label, parts: r.parts, mode: opts && opts.mode === 'mestre' ? 'gm' : 'public', at: Date.now() });
+        return { ok: true, roll };
+      },
+      transfer: async () => ({ ok: false, error: { code: 'previa', message: 'Na prévia não há outros personagens para transferir.' } }),
+    };
     function preview() {
       if (mode !== 'custom') return;
       if (frameApi) { frameApi.destroy(); frameApi = null; }
       const host = $q('.sc-host');
       host.innerHTML = '';
       fitPreview();
-      cstatus.className = 'sc-status';
-      cstatus.textContent = '';
+      conn('wait', 'carregando');
+      const br = HidroSheetFrame.bridge(previewHost);
       frameApi = HidroSheetFrame.mount(host, {
-        custom: T.custom, assetUrl: o.assetUrl,
-        getData: () => HidroSheetFrame.dataFor(S, T, o.assetUrl),
-        onSet: (path, value, how) => previewSet(path, value, how),
-        onRoll: (r) => { const q = HidroFormula.rollRequest(r.formula, S, T); cnote(`🎲 ${q ? q.formula : r.formula}${r.label || (q && q.label) ? ' · ' + (r.label || q.label) : ''}${r.shift ? ' (só mestre)' : ''}`); },
-        onEntry: (r) => previewEntry(r),
-        getCatalog: o.getCatalog,
-        onError: (m) => { cstatus.className = 'sc-status err'; cstatus.textContent = '⚠ ' + m; },
+        custom: T.custom, assetUrl: o.assetUrl, state: br.state,
+        // cada pedido aparece no console com o resultado (ajuda a achar erros de uso)
+        request: async (m, a) => {
+          const r = await br.request(m, a);
+          const what = m === 'ops' ? (a.ops || []).map((x) => x.op + (x.path ? ' ' + x.path : x.id ? ' ' + x.id : '') + (x.value !== undefined ? ' = ' + JSON.stringify(x.value) : '')).join(', ') : m === 'roll' ? a.spec : m;
+          if (!r.ok) clog('warn', `✗ ${what} → ${r.error.code}: ${r.error.message}`);
+          else if (m === 'ops') clog('ok', `✓ ${what}`);
+          if (m === 'ops' && r.ok) { if (frameApi) setTimeout(() => frameApi && frameApi.push('operacao')); if (dock !== 'console') drawDock(); }
+          return r;
+        },
+        onReady: () => conn('ok', 'conectada'),
+        onError: (m) => { clog('error', m); conn('err', 'erro no código'); },
+        onLog: (lv, t) => clog(lv === 'log' ? 'log' : lv, t),
       });
-    }
-    const cnote = (t) => { cstatus.className = 'sc-status'; cstatus.textContent = t; };
-    function previewEntry({ op, kind, id, field, value, entry }) {
-      const list = kind === 'item' ? S.items : S.abilities;
-      const e = list.find((x) => x.id === id);
-      if (op === 'roll' && e) { const spec = HidroEntryIcons.rollSpec(e); const q = spec && HidroFormula.rollRequest(spec, S, T); return cnote(q ? `🎲 ${q.formula} · ${e.name}` : `${e.name} não tem dados`); }
-      if (op === 'set' && e) e[field] = value;
-      if (op === 'remove' && e) list.splice(list.indexOf(e), 1);
-      if (op === 'add' && entry) list.push({ ...entry, id: 'x' + Date.now() });
-      if (frameApi) frameApi.push();
+      drawDock();
+      setTimeout(() => { if ($q('.sc-conn').dataset.st === 'wait') conn('err', 'sem resposta da ficha'); }, 4000);
     }
     if (window.ResizeObserver) new ResizeObserver(() => { if (mode === 'custom') fitPreview(); }).observe($q('.sc-stage'));
 

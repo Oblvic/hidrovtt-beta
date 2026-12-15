@@ -645,16 +645,31 @@ $$('.rail-btn[data-tab]').forEach((t) => (t.onclick = () => openTab(t.dataset.ta
 $('#sb-toggle').onclick = () => openTab('chat', true);
 
 /* ================= Chat: público, privado e só mestre (shared/chatui.js) ================= */
-const chatOpen = () => true;
+// histórico do chat: abre e fecha pelo botão nas ferramentas da esquerda (fica como o mestre deixou)
+let chatLogOpen = false;
+try { chatLogOpen = localStorage.getItem('hidro.chatLog') === '1'; } catch {}
+function setChatLog(on) {
+  chatLogOpen = on;
+  document.body.classList.toggle('chat-log-open', on);
+  const b = $('#chat-hist');
+  if (b) { b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); b.classList.remove('unread'); }
+  try { localStorage.setItem('hidro.chatLog', on ? '1' : '0'); } catch {}
+  if (on) { const log = $('#log'); log.scrollTop = log.scrollHeight; }
+}
+setChatLog(chatLogOpen);
+$('#chat-hist').onclick = (e) => { e.stopPropagation(); setChatLog(!chatLogOpen); if (chatLogOpen) chat.clearUnread(); };
+const chatOpen = () => chatLogOpen;
 const chat = HidroChatUI.create({
   gmColor: GM_COLOR,
   isVisible: chatOpen,
-  onUnread: () => {},
+  onUnread: (n) => { const b = $('#chat-hist'); if (b) b.classList.toggle('unread', n > 0 && !chatLogOpen); },
   online: () => !!(socket && socket.connected),
   myId: () => socket && socket.id,
   players: () => players,
   emit: (payload) => socket.emit('chat', payload),
   local: () => ({ from: 'Mestre', color: GM_COLOR }),
+  assetUrl: (f) => assetUrl(f),
+  onAdd: (m) => HidroSheet.onChat(m),
   note,
 });
 const addMessage = chat.add;
@@ -773,6 +788,7 @@ function connect() {
   if (typeof io === 'undefined') return; // sem o cliente (só no navegador de teste)
   socket = io(`http://localhost:${status.port}`, { transports: ['websocket'] });
   socket.on('connect', () => {
+    setTimeout(() => HidroSheet.setOnline());
     socket.emit('player:join', { gmKey: status.gmKey }, (res) => {
       if (!res.ok) return note(res.error);
       // Recupera os movimentos feitos enquanto a janela do mestre estava fechada.
@@ -824,7 +840,7 @@ function connect() {
     save();
     note(`${by} ${open ? 'abriu' : 'fechou'} ${w.name || 'uma porta'}`);
   });
-  socket.on('disconnect', () => { players = []; renderPlayers(); measureLatency(); });
+  socket.on('disconnect', () => { players = []; renderPlayers(); measureLatency(); HidroSheet.setOnline(); });
 }
 async function renderPower() {
   const other = status.running && !isOnline();
@@ -978,6 +994,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   catch (e) { document.body.innerHTML = `<p style="padding:40px">Não consegui abrir a campanha: ${esc(clean(e))}</p>`; return; }
   try { localStorage.setItem('hidro.lastCampaign', campaignId); } catch {}
   document.title = `${table.name} · Mesa do Mestre`;
+  if (window.HidroCatalogBase) HidroCatalogBase.set(!window.HidroSystems || HidroSystems.completo(table.system) ? table.base : null); // lista Padrão (Open5e e/ou dnd-data)
   hotbar.render();
   table.scenes.forEach((s) => {
     s.layers = s.layers || []; s.tokens = s.tokens || []; s.walls = s.walls || []; s.objects = s.objects || []; s.sounds = s.sounds || [];
@@ -992,8 +1009,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderPlayers();
   syncSound();
   addMessage({ system: true, text: 'Mesa fechada: só você vê. Use /r 1d20+5 para rolar dados.' });
-  // centraliza depois que o layout assentou
-  requestAnimationFrame(() => map.fit());
+  // ao entrar: zoom normal e mapa no centro, depois que o layout assentou (painéis abertos mudam a área livre)
+  requestAnimationFrame(() => map.home());
+  setTimeout(() => map.home(), 250);
   await refreshStatus();
   setInterval(refreshStatus, 3000);
 });
@@ -1011,6 +1029,12 @@ function createMockApi() {
     items: [{ id: 'item-1', name: 'Espada longa', tag: 'Arma', details: '1d8 corte', desc: 'Lâmina de aço.', weight: '1,5 kg', value: '15 PO' }, { id: 'item-2', name: 'Poção de cura', tag: 'Consumível', details: 'Cura 2d4+2', desc: '' }],
     abilities: [{ id: 'hab-1', name: 'Golpe divino', tag: 'Classe', cost: '2 PM', details: '+2d8 radiante', desc: 'Ao acertar um ataque corpo a corpo.' }],
     sheet: null,
+    races: [{ id: 'raca-1', name: 'Humano', tag: 'Comum', details: '+1 em todos os atributos', icon: '', shared: true }, { id: 'raca-2', name: 'Elfo', tag: 'Comum', details: 'Visão no escuro, transe', icon: '', shared: true }, { id: 'raca-3', name: 'Anão', tag: 'Comum', details: 'Resiliência anã', icon: '', shared: true }],
+    backgrounds: [{ id: 'antec-1', name: 'Acólito', details: 'Abrigo dos fiéis', icon: '', shared: true }, { id: 'antec-2', name: 'Soldado', details: 'Patente militar', icon: '', shared: true }],
+    classes: [{ id: 'classe-1', name: 'Paladino', details: 'Guerreiro sagrado', hitDie: 'd10', icon: '', shared: true }, { id: 'classe-2', name: 'Mago', details: 'Conjurador arcano', hitDie: 'd6', icon: '', shared: true }, { id: 'classe-3', name: 'Bruxo', details: 'Pacto com um patrono', hitDie: 'd8', icon: '', shared: true }],
+    languages: ['Comum', 'Élfico', 'Anão', 'Dracônico', 'Infernal'].map((name, i) => ({ id: 'lingua-' + (i + 1), name, icon: '', shared: true })),
+    proficiencies: [['Armaduras leves', 'Armadura'], ['Armaduras médias', 'Armadura'], ['Escudos', 'Armadura'], ['Armas simples', 'Arma'], ['Armas marciais', 'Arma'], ['Ferramentas de ferreiro', 'Ferramenta'], ['Kit de herbalismo', 'Ferramenta']].map(([name, tag], i) => ({ id: 'prof-' + (i + 1), name, tag, icon: '', shared: true })),
+    origins: [{ id: 'origem-1', name: 'Alerta', tag: 'Talento de origem', details: '+ proficiência em iniciativa', icon: '', shared: true }],
     hotbar: [{ name: 'Ataque', command: '/r 1d20+5' }, { name: 'Dano', command: '/r 1d8+3' }, null, null, null, null, null, null, null, { name: 'Iniciativa', command: 'Rolem iniciativa!' }],
   };
   let st = { running: false };
@@ -1020,14 +1044,15 @@ function createMockApi() {
     // fichas (sem o app: guarda na memória desta página)
     comp: {
       save: async (id, kind, obj) => {
-        const key = { character: 'characters', item: 'items', ability: 'abilities' }[kind];
+        const key = { character: 'characters', item: 'items', ability: 'abilities' }[kind] || HidroSheetDefault.TRAITS[kind].list;
         t[key] = t[key] || [];
         const c = JSON.parse(JSON.stringify(obj));
         const i = t[key].findIndex((x) => x.id === c.id);
+        if (kind === 'character') c.rev = (i >= 0 ? t[key][i].rev || 0 : 0) + 1;
         if (i >= 0) t[key][i] = c; else t[key].push(c);
         return c;
       },
-      remove: async (id, kind, objId) => { const key = { character: 'characters', item: 'items', ability: 'abilities' }[kind]; t[key] = (t[key] || []).filter((x) => x.id !== objId); return true; },
+      remove: async (id, kind, objId) => { const key = { character: 'characters', item: 'items', ability: 'abilities' }[kind] || HidroSheetDefault.TRAITS[kind].list; t[key] = (t[key] || []).filter((x) => x.id !== objId); return true; },
       saveSheet: async (id, sh) => (t.sheet = sh),
       players: async () => (t._players = t._players || [{ id: '00000000-0000-4000-8000-000000000001', name: 'Alice', claimed: true }, { id: '00000000-0000-4000-8000-000000000002', name: 'Bruno', claimed: true }]).slice(),
       addPlayer: async (id, name) => { t._players = t._players || []; const p = { id: `00000000-0000-4000-8000-${String(t._players.length + 10).padStart(12, '0')}`, name, claimed: false }; t._players.push(p); return p; },
@@ -1040,6 +1065,28 @@ function createMockApi() {
     },
     config: { get: async () => ({ port: 30000, password: '' }) },
     copy: async () => {},
+    // demonstração: baixa direto do navegador (no app, quem baixa e guarda é o processo principal)
+    catalog: (() => {
+      let base = { sources: {}, lists: {} }; const subs = [];
+      const LABEL = { open5e: 'Open5e', dnd5eapi: 'D&D 5e API (português)', 'dnd-data': 'D&D (dnd-data)' };
+      let n = 0;
+      // imita o storage.saveBaseSource: troca só as entradas daquela fonte
+      const put = (fonte, data) => {
+        const lists = {};
+        for (const k of new Set([...Object.keys(base.lists), ...Object.keys(data.lists)])) lists[k] = [...(base.lists[k] || []).filter((e) => e.fonte !== fonte), ...(data.lists[k] || []).map((e) => ({ ...e, id: 'srd-' + k.slice(0, 2) + '-' + (++n).toString(36), fonte, builtin: true, shared: true }))];
+        const sources = { ...base.sources, [fonte]: { label: LABEL[fonte], fetchedAt: data.fetchedAt, count: Object.values(lists).reduce((a, l) => a + l.filter((e) => e.fonte === fonte).length, 0) } };
+        return (base = { sources, lists });
+      };
+      const prog = (p) => subs.forEach((f) => f(p));
+      return {
+        sync: async (fonte) => (fonte === 'dnd5eapi' ? put('dnd5eapi', await HidroDnd5eApi.baixar(window.__mockFetch || window.fetch.bind(window), prog)) : put('open5e', await HidroOpen5e.baixar(window.__mockFetch || window.fetch.bind(window), prog))),
+        // na demonstração não há escolha de pasta: usa window.__mockDndData ({ items: [...], spells: [...] })
+        importFolder: async () => { if (!window.__mockDndData) throw new Error('Abra pelo app para escolher a pasta.'); return put('dnd-data', HidroDndData.converter(window.__mockDndData)); },
+        remove: async (fonte) => { const lists = {}; for (const [k, l] of Object.entries(base.lists)) lists[k] = l.filter((e) => e.fonte !== fonte); const sources = { ...base.sources }; delete sources[fonte]; return (base = { sources, lists }); },
+        base: async () => base,
+        onProgress: (fn) => { subs.push(fn); return () => subs.splice(subs.indexOf(fn), 1); },
+      };
+    })(),
     assets: {
       list: async () => assets.slice(),
       add: async (id, { name, data }) => {

@@ -18,8 +18,15 @@ const FJ_ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/></svg>',
 };
-const fjList = (kind) => (kind === 'item' ? (table.items = table.items || []) : kind === 'ability' ? (table.abilities = table.abilities || []) : (table.characters = table.characters || []));
-const fjSheet = () => (table.sheet && table.sheet.layout ? table.sheet : HidroSheet.DEFAULT);
+const FJ_TRAITS = HidroSheetDefault.TRAITS; // raças, antecedentes, classes, línguas, proficiências, origens
+const fjIsCatalog = (k) => k === 'item' || k === 'ability' || !!FJ_TRAITS[k];
+const fjList = (kind) => {
+  if (kind === 'item') return (table.items = table.items || []);
+  if (kind === 'ability') return (table.abilities = table.abilities || []);
+  if (FJ_TRAITS[kind]) { const key = FJ_TRAITS[kind].list; return (table[key] = table[key] || []); }
+  return (table.characters = table.characters || []);
+};
+const fjSheet = () => (table.sheet && table.sheet.layout ? table.sheet : HidroSheetDefault.forSystem(table.system));
 const fjInitials = (n) => (String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('') || '?').toUpperCase();
 function fjNewId(prefix, list) { let n = list.length + 1; while (list.some((x) => x.id === `${prefix}-${n}`)) n++; return `${prefix}-${n}`; }
 const fjMatch = (q, ...texts) => !q || texts.join(' ').toLocaleLowerCase('pt-BR').includes(q.toLocaleLowerCase('pt-BR'));
@@ -45,9 +52,16 @@ async function fjDelete(kind, id) {
 const FJ_TABS = {
   players: { title: 'Jogadores', w: 400, h: 520, icon: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>' },
   pc: { title: 'Fichas', w: 400, h: 540, icon: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="9" r="2.6"/><path d="M8 16.5a4 4 0 0 1 8 0M8 19.5h8"/></svg>' },
+  tokens: { title: 'Tokens', icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.8 18.2a6 6 0 0 1 10.4 0"/></svg>' },
   npc: { title: 'NPCs', w: 400, h: 540, icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/><path d="M9 7.5h.01M15 7.5h.01" stroke-width="2.6"/></svg>' },
   item: { title: 'Itens da campanha', w: 420, h: 540, icon: '<svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg>' },
   ability: { title: 'Habilidades da campanha', w: 420, h: 540, icon: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>' },
+  race: { title: 'Raças', icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2"/><path d="M5.5 21v-2.5A6.5 6.5 0 0 1 12 12a6.5 6.5 0 0 1 6.5 6.5V21"/><path d="M4 9.5L2 8M20 9.5l2-1.5"/></svg>' },
+  background: { title: 'Antecedentes', icon: '<svg viewBox="0 0 24 24"><path d="M6 4h11a3 3 0 0 1 0 6h-1v8a3 3 0 0 1-3 3H5a3 3 0 0 1 0-6h1z"/><path d="M6 15V4a3 3 0 0 0-3 3v1h3M9.5 8h4M9.5 11.5h4"/></svg>' },
+  class: { title: 'Classes', icon: '<svg viewBox="0 0 24 24"><path d="M4 3l9.5 9.5M3.5 3.5L4 7l2 .5M20 3l-9.5 9.5M20.5 3.5L20 7l-2 .5"/><path d="M7.5 14.5l-3 3M5.5 13.5l4.5 4.5M16.5 14.5l3 3M18.5 13.5L14 18"/></svg>' },
+  language: { title: 'Línguas', icon: '<svg viewBox="0 0 24 24"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>' },
+  proficiency: { title: 'Proficiências', icon: '<svg viewBox="0 0 24 24"><path d="M12 2.5l7.5 3v6c0 5-3.2 8.3-7.5 10-4.3-1.7-7.5-5-7.5-10v-6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>' },
+  origin: { title: 'Origens', icon: '<svg viewBox="0 0 24 24"><path d="M12 21V11M12 11C12 7 9 4 5 4c0 4 3 7 7 7zM12 13c0-3.5 2.5-6 6-6 0 3.5-2.5 6-6 6z"/></svg>' },
 };
 async function fjOpen() {
   try { fjAccounts = await api.comp.players(campaignId); } catch { fjAccounts = []; }
@@ -57,8 +71,9 @@ async function fjOpen() {
 function fjShow(tab) {
   const t = FJ_TABS[tab];
   if (!t) return;
-  if (tab === 'item' || tab === 'ability') { fjCatalogOpen(tab); return fjLauncher(); }
+  if (fjIsCatalog(tab)) { fjCatalogOpen(tab); return fjLauncher(); }
   if (tab === 'pc' || tab === 'npc') { fjCharsOpen(tab); return fjLauncher(); }
+  if (tab === 'tokens') { fjTokensOpen(); return fjLauncher(); }
   const fresh = !HidroWin.get('fj-' + tab);
   HidroWin.open({ id: 'fj-' + tab, title: t.title, icon: t.icon, width: t.w, height: t.h, onClose: fjLauncher });
   if (fresh) fjRenderTab(tab);
@@ -66,7 +81,7 @@ function fjShow(tab) {
 }
 function fjRender() {
   if (!table) return;
-  for (const tab of Object.keys(FJ_TABS)) if (HidroWin.get('fj-' + tab)) (tab === 'item' || tab === 'ability' ? fjCatalogRender(tab) : tab === 'pc' || tab === 'npc' ? fjCharsRender(tab) : fjRenderTab(tab));
+  for (const tab of Object.keys(FJ_TABS)) if (HidroWin.get('fj-' + tab)) (fjIsCatalog(tab) ? fjCatalogRender(tab) : tab === 'pc' || tab === 'npc' ? fjCharsRender(tab) : tab === 'tokens' ? fjTokensRender() : fjRenderTab(tab));
   if (fjPickFor) fjPickRender();
   fjLauncher();
 }
@@ -85,16 +100,20 @@ function fjLauncher() {
   if (!host || !table) return;
   const chars = fjList('character');
   const counts = { players: fjAccounts.length, pc: chars.filter((c) => c.kind !== 'npc').length, npc: chars.filter((c) => c.kind === 'npc').length, item: fjList('item').length, ability: fjList('ability').length };
+  for (const k of Object.keys(FJ_TRAITS)) counts[k] = fjList(k).length;
   const row = (k, title, sub, icon, count) => `<button class="fjl-row${HidroWin.get('fj-' + k) ? ' on' : ''}" data-fjopen="${k}">
-      <span class="fjl-ico">${icon}</span><span class="fjl-t"><b>${title}</b><small>${sub}</small></span>${count != null ? `<span class="fjl-n">${count}</span>` : ''}<span class="fjl-go">${FJ_ICON.right}</span></button>`;
+      <span class="fjl-ico">${icon}</span><span class="fjl-t"><b>${title}</b><small>${sub}</small></span><span class="fjl-go">${FJ_ICON.right}</span></button>`;
   const T = FJ_TABS;
   host.innerHTML = `<div class="fjl-group"><h3>Mesa</h3>
       ${row('players', 'Jogadores', 'Cadastro e fichas liberadas', T.players.icon, counts.players)}
       ${row('pc', 'Fichas', 'Personagens dos jogadores', T.pc.icon, counts.pc)}
-      ${row('npc', 'NPCs', 'Só o mestre vê', T.npc.icon, counts.npc)}</div>
+      ${row('npc', 'NPCs', 'Só o mestre vê', T.npc.icon, counts.npc)}
+      ${row('tokens', 'Tokens', 'Jogadores, NPCs e monstros: arraste para a mesa', T.tokens.icon, null)}</div>
     <div class="fjl-group"><h3>Catálogo</h3>
       ${row('item', 'Itens', 'Armas, armaduras, consumíveis…', T.item.icon, counts.item)}
       ${row('ability', 'Habilidades', 'Magias, talentos, poderes…', T.ability.icon, counts.ability)}</div>
+    <div class="fjl-group"><h3>Personagem</h3>
+      ${Object.entries(FJ_TRAITS).map(([k, X]) => row(k, X.many, X.hint, T[k].icon, counts[k])).join('')}</div>
     <div class="fjl-group"><h3>Sistema</h3>
       ${row('template', 'Modelo da ficha', 'Layout, regras e rolagens', FJ_ICON.gear, null)}</div>`;
   host.querySelectorAll('[data-fjopen]').forEach((b) => (b.onclick = () => (b.dataset.fjopen === 'template' ? fjEditTemplate() : fjShow(b.dataset.fjopen))));
@@ -203,14 +222,79 @@ async function fjToggleFree(acc, charId) {
 function fjNewCharacter(kind) {
   const t = fjSheet();
   const list = fjList('character');
+  const monster = kind === 'monster';
+  if (monster) kind = 'npc';
   const c = {
     id: fjNewId(kind === 'npc' ? 'npc' : 'ficha', list), kind,
-    name: kind === 'npc' ? `NPC ${list.filter((x) => x.kind === 'npc').length + 1}` : `Personagem ${list.filter((x) => x.kind !== 'npc').length + 1}`,
-    subtitle: '', color: kind === 'npc' ? '#b48cff' : ['#5ab4ff', '#3ddc84', '#ffd25a', '#ff9f43', '#ff5a5a'][list.length % 5],
+    name: monster ? `Monstro ${list.filter((x) => x.cat === 'monstro').length + 1}` : kind === 'npc' ? `NPC ${list.filter((x) => x.kind === 'npc' && x.cat !== 'monstro').length + 1}` : `Personagem ${list.filter((x) => x.kind !== 'npc').length + 1}`,
+    cat: monster ? 'monstro' : '',
+    subtitle: '', color: monster ? '#e0543f' : kind === 'npc' ? '#b48cff' : ['#5ab4ff', '#3ddc84', '#ffd25a', '#ff9f43', '#ff5a5a'][list.length % 5],
     players: [], attrs: Object.fromEntries(t.attrs.map((a) => [a.key, a.def])),
-    res: Object.fromEntries(t.res.map((r) => [r.key, { cur: r.max, max: r.max }])), fields: t.fields.some((f) => f.key === 'nivel') ? { nivel: 1 } : {}, skills: {}, saves: {}, items: [], abilities: [], notes: '', gmNotes: '',
+    res: Object.fromEntries(t.res.map((r) => [r.key, { cur: r.empty ? 0 : r.max, max: r.max }])), fields: t.fields.some((f) => f.key === 'nivel') ? { nivel: 1 } : {}, skills: {}, saves: {}, items: [], abilities: [], notes: '', gmNotes: '',
   };
   return c;
+}
+/* ---------- quem executa os pedidos das fichas na mesa do mestre ---------- */
+// mesma regra do servidor (charcore.js), aplicada na versão mais nova da ficha, gravada e avisada aos jogadores
+const fjErr = (code, message) => ({ ok: false, error: { code, message } });
+const fjSpeaker = (c) => ({ from: c.name, color: c.color, portrait: c.portrait || undefined });
+// catálogo que as fichas veem: o do mestre (Custom) + o que vem no jogo (Padrão)
+const fjCatalogAll = () => Object.fromEntries(['item', 'ability', ...Object.keys(FJ_TRAITS)].map((k) => [k, window.HidroCatalogBase ? HidroCatalogBase.merge(k, fjList(k)) : fjList(k)]));
+// rolagens da ficha vão para o chat público (Shift no clique: só o mestre), qualquer que seja a aba do chat aberta
+const fjChatMode = (mode) => (mode === 'mestre' || mode === 'gm' || mode === 'privado' ? 'gm' : 'public');
+// rola em nome do personagem e espera o resultado chegar no chat
+function fjRollAs(c, spec, opts, mode) {
+  const q = HidroCharCore.roll(spec, c, fjSheet(), opts || {});
+  if (!q.ok) return Promise.resolve(q);
+  const ref = HidroSheet.newRef();
+  const wait = HidroSheet.awaitRef(ref);
+  chat.post(`/r ${q.formula} ${q.label}`.trim(), undefined, fjChatMode(mode), { as: c.id, ref, speaker: fjSpeaker(c) });
+  return wait;
+}
+function fjHost(id) {
+  const cur = () => fjList('character').find((x) => x.id === id);
+  return {
+    role: 'mestre',
+    viewer: { role: 'gm', id: null, name: 'Mestre' },
+    online: () => true, // com a mesa fechada o mestre continua rolando e editando aqui
+    catalog: async () => fjCatalogAll(),
+    async ops(ops, meta) {
+      const c = cur();
+      if (!c) return fjErr('nao_encontrado', 'Esta ficha não existe mais.');
+      const r = HidroCharCore.apply(c, fjSheet(), ops, { role: 'mestre', catalog: fjCatalogAll() });
+      if (!r.ok) return r;
+      const saved = await fjSave('character', r.character);
+      if (!saved) return fjErr('valor_invalido', 'Não consegui salvar a ficha.');
+      fjSyncTokens(saved); fjRender();
+      const mode = meta && meta.mode;
+      for (const rl of r.rolls) fjRollAs(saved, rl.spec, { label: rl.label }, mode);
+      for (const an of r.announce) chat.post(an.kind ? an.text : `*${an.text}*`, undefined, fjChatMode(mode), { as: saved.id, speaker: fjSpeaker(saved), kind: an.kind });
+      return { ok: true, character: saved, results: r.results };
+    },
+    roll: (spec, opts) => { const c = cur(); return c ? fjRollAs(c, spec, opts, opts && opts.mode) : Promise.resolve(fjErr('nao_encontrado', 'Esta ficha não existe mais.')); },
+    // passa um item para outra ficha (só o mestre)
+    async transfer({ id: itemId, to, quantity }) {
+      const from = cur(), dest = fjList('character').find((x) => x.id === to);
+      if (!from || !dest) return fjErr('nao_encontrado', 'Personagem de destino não encontrado.');
+      if (dest.id === from.id) return fjErr('valor_invalido', 'O destino é a mesma ficha.');
+      const e = (from.items || []).find((x) => x.id === itemId);
+      if (!e) return fjErr('nao_encontrado', `Item "${itemId}" não está nesta ficha.`);
+      const have = e.qty ?? 1, n = quantity == null ? have : Math.max(1, Math.min(have, Math.round(Number(quantity) || 1)));
+      const src = JSON.parse(JSON.stringify(from)), dst = JSON.parse(JSON.stringify(dest));
+      const se = src.items.find((x) => x.id === itemId);
+      if (n >= have) src.items = src.items.filter((x) => x.id !== itemId); else se.qty = have - n;
+      dst.items = dst.items || [];
+      const same = e.src && dst.items.find((x) => x.src === e.src);
+      let newItemId;
+      if (same) { same.qty = (same.qty ?? 1) + n; newItemId = same.id; }
+      else { newItemId = fjNewId('item', dst.items); dst.items.push({ ...JSON.parse(JSON.stringify(e)), id: newItemId, qty: n, equipped: false }); }
+      const a = await fjSave('character', src), b = await fjSave('character', dst);
+      if (!a || !b) return fjErr('valor_invalido', 'Não consegui salvar a transferência.');
+      for (const x of [a, b]) { const w = HidroSheet.get(x.id); if (w) w.update(x); }
+      fjRender();
+      return { ok: true, character: a, results: [{ ok: true, to: b.id, id: newItemId, quantity: n }] };
+    },
+  };
 }
 function fjOpenSheet(id) {
   const c = fjList('character').find((x) => x.id === id);
@@ -219,9 +303,8 @@ function fjOpenSheet(id) {
     character: c, template: fjSheet(), gm: true, editable: true, players: fjAccounts,
     assetUrl: (f) => assetUrl(f),
     pickPortrait: fjPickPortrait,
-    onRoll: ({ formula, label, shift }) => chat.post(`/r ${formula} ${label}`.trim(), undefined, shift ? 'gm' : undefined),
+    host: fjHost(id),
     onError: (m) => note('Ficha: ' + m),
-    getCatalog: () => ({ items: fjList('item'), abilities: fjList('ability') }),
     onChange: async (next) => { const saved = await fjSave('character', next); if (saved) fjSyncTokens(saved); fjRender(); },
     onClose: () => fjRender(),
     onAction: (cmd, cur) => fjSheetAction(cmd, cur),
@@ -306,7 +389,7 @@ function fjEditTemplate(sample) {
     sample: sample || fjList('character')[0] || null,
     assetUrl: (f) => assetUrl(f),
     listImages: () => (typeof mtAssets !== 'undefined' ? mtAssets : []).filter((a) => a.kind === 'image'),
-    getCatalog: () => ({ items: fjList('item'), abilities: fjList('ability') }),
+    getCatalog: () => fjCatalogAll(),
     onSave: async (tpl) => {
       table.sheet = await api.comp.saveSheet(campaignId, tpl);
       for (const id of HidroSheet.openIds) { const w = HidroSheet.get(id), c = fjList('character').find((x) => x.id === id); if (w && c) w.update(c, table.sheet); }

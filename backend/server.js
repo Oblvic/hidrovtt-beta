@@ -12,6 +12,11 @@ const dice = require('../frontend/shared/dice');
 const { ownsToken } = require('../frontend/shared/identity');
 const vision = require('../frontend/shared/vision');
 const triggers = require('../frontend/shared/triggers');
+const charcore = require('../frontend/shared/charcore');
+const SHEET_TRAITS = require('../frontend/shared/sheetdefault').TRAITS;
+const CATALOG_BASE = require('../frontend/shared/catalogbase');
+const SYSTEMS = require('../frontend/shared/systems'); // junta a lista Padrão (Open5e / dnd-data) com a do mestre
+const CHAT_KINDS = ['rest', 'event']; // avisos com cartão próprio no chat
 const assetRefs = require('./asset-references');
 
 // Cores que os jogadores podem escolher (a primeira livre é sugerida)
@@ -70,6 +75,7 @@ class HostServer {
     this.world = null;
     this.password = '';
     this.players = new Map(); // socket.id -> { name, role, color, character, characterId }
+    this._revealed = new Set(); // retratos que já apareceram em mensagens públicas
     this.scene = null;        // cena que os jogadores estão vendo
     this.spectators = 0;
     this.startedAt = null;
@@ -314,7 +320,7 @@ class HostServer {
         const cur = p.characterId && this.world.characters.find((c) => c.id === p.characterId);
         if (!cur || character.id !== cur.id) return reply({ ok: false, error: 'Você só pode editar a sua ficha.' });
         // o que o jogador não muda: quem pode escolher, tipo e notas do mestre
-        const clean = storage.cleanCharacter({ ...character, id: cur.id, kind: cur.kind, players: cur.players, gmNotes: cur.gmNotes, portrait: cur.portrait }, 0);
+        const clean = storage.cleanCharacter({ ...character, id: cur.id, kind: cur.kind, cat: cur.cat, players: cur.players, gmNotes: cur.gmNotes, portrait: cur.portrait }, 0);
         if (!clean) return reply({ ok: false, error: 'Dê um nome à ficha.' });
         // Confere contra o estado anterior: gravar um ícone não pode autorizar o
         // próprio arquivo que ele aponta. A alteração inteira é recusada se falhar.
@@ -330,6 +336,61 @@ class HostServer {
         reply({ ok: true, character: mine });
       });
 
+      // Ficha por operações (ficha nativa e custom do jogador): o servidor aplica com as regras de charcore.js,
+      // na versão mais nova da ficha, e só na ficha que o jogador está usando. Atômico: ou tudo vale, ou nada.
+      on('sheet:ops', (data, reply) => {
+        const p = this.players.get(socket.id);
+        const cur = p && p.role !== 'Mestre' && p.characterId && this.world.characters.find((c) => c.id === p.characterId);
+        if (!cur) return reply({ ok: false, error: { code: 'permissao', message: 'Você não está usando uma ficha.' } });
+        if (data.id && data.id !== cur.id) return reply({ ok: false, error: { code: 'permissao', message: 'Você só pode alterar a sua ficha.' } });
+        const r = charcore.apply(cur, this.world.sheet, Array.isArray(data.ops) ? data.ops.slice(0, 200) : [], { role: 'jogador', catalog: this._sharedCatalog() });
+        if (!r.ok) return reply(r);
+        // como no sheet:update: um ícone ou imagem novo não pode apontar para um arquivo que o jogador não pode ver
+        const before = new Set(assetRefs.characterAssets(cur));
+        for (const file of assetRefs.characterAssets(r.character)) {
+          if (!before.has(file) && !this._canUseAsset(p, file)) return reply({ ok: false, error: { code: 'permissao', message: 'Uma imagem da ficha não foi liberada pelo mestre.' } });
+        }
+        let saved;
+        try {
+          // o que o jogador nunca muda, mesmo que a operação tente
+          saved = storage.saveComp(this.world.id, 'character', { ...r.character, id: cur.id, kind: cur.kind, cat: cur.cat, players: cur.players, gmNotes: cur.gmNotes, portrait: cur.portrait, color: cur.color });
+        } catch (e) { return reply({ ok: false, error: { code: 'valor_invalido', message: String((e && e.message) || e) } }); }
+        this.world = storage.getWorld(this.world.id) || this.world;
+        this._characterChanged(saved, socket.id);
+        // usar item/habilidade: o servidor rola e anuncia em nome do personagem
+        const mode = data.mode === 'mestre' || data.mode === 'gm' ? 'gm' : 'public';
+        for (const rl of r.rolls) this._rollAs(socket.id, p, saved, rl.spec, { label: rl.label }, mode, data.ref);
+        for (const an of r.announce) this._sayAs(socket.id, p, saved, an.text, mode, an.kind);
+        const { gmNotes, players, ...mine } = saved;
+        reply({ ok: true, character: mine, results: r.results, rolled: r.rolls.length });
+      });
+      // rolagem da ficha: a fórmula sai das regras do sistema e da ficha guardada, não do que o navegador mandou
+      on('sheet:roll', (data, reply) => {
+        const p = this.players.get(socket.id);
+        const cur = p && p.role !== 'Mestre' && p.characterId && this.world.characters.find((c) => c.id === p.characterId);
+        if (!cur) return reply({ ok: false, error: { code: 'permissao', message: 'Você não está usando uma ficha.' } });
+        const opts = isObject(data.options) ? data.options : {};
+        const mode = opts.mode === 'mestre' || opts.mode === 'gm' || opts.mode === 'privado' ? 'gm' : 'public';
+        const out = this._rollAs(socket.id, p, cur, String(data.spec || '').slice(0, 200), { advantage: !!opts.advantage, disadvantage: !!opts.disadvantage, bonus: Math.max(-99, Math.min(99, Math.round(Number(opts.bonus) || 0))), label: typeof opts.label === 'string' ? opts.label.slice(0, 70) : '' }, mode, data.ref);
+        reply(out);
+      });
+      // catálogo da campanha que o mestre compartilhou com os jogadores
+      on('sheet:catalog', (data, reply) => {
+        const p = this.players.get(socket.id);
+        if (!p) return reply({ ok: false, error: { code: 'permissao', message: 'Entre na mesa primeiro.' } });
+        const traitsOf = (cat) => Object.fromEntries(Object.entries(SHEET_TRAITS).map(([kind, T]) => [T.list, cat[kind] || []]));
+        const base = this._baseCatalog();
+        if (p.role === 'Mestre') return reply({ ok: true, items: CATALOG_BASE.merge('item', this.world.items, base), abilities: CATALOG_BASE.merge('ability', this.world.abilities, base), ...traitsOf(Object.fromEntries(Object.entries(SHEET_TRAITS).map(([kind, T]) => [kind, CATALOG_BASE.merge(kind, this.world[T.list], base)]))) });
+        // o jogador consulta pela ficha que está usando
+        const want = isObject(data) && typeof data.characterId === 'string' ? data.characterId : p.characterId;
+        if (!p.characterId || want !== p.characterId) return reply({ ok: false, error: { code: 'permissao', message: 'Escolha sua ficha para consultar o catálogo.' } });
+        // a lista Padrão pode ter dezenas de milhares de entradas: ao jogador vai a descrição resumida
+        const lite = (l) => l.map((e) => (e.builtin && e.desc && e.desc.length > 600 ? { ...e, desc: e.desc.slice(0, 599) + '…' } : e));
+        const cat = this._sharedCatalog();
+        for (const k of Object.keys(cat)) cat[k] = lite(cat[k]);
+        reply({ ok: true, items: cat.item, abilities: cat.ability, ...traitsOf(cat) });
+      }, { object: false });
+
       // Mensagem ou rolagem ("/r 1d20+5"); a rolagem é feita aqui, no servidor.
       // Aceita texto puro (público) ou { text, mode: 'public'|'private'|'gm', to: id do destinatário }.
       on('chat', (data) => {
@@ -343,6 +404,11 @@ class HostServer {
         if (mode === 'private' && (!target || data.to === socket.id)) return socket.emit('chat', { system: true, text: 'Esse jogador não está mais na mesa.' });
         const msg = { from: p.name, role: p.role, color: p.color, mode, at: Date.now() };
         if (p.player && p.player !== p.name) msg.player = p.player; // personagem [jogador]
+        // falar como um personagem: o mestre pode usar qualquer ficha; o jogador só a dele
+        const as = data && typeof data.as === 'string' && this.world.characters.find((c) => c.id === data.as && (p.role === 'Mestre' || c.id === p.characterId));
+        if (as) this._speakerAs(msg, p, as, mode);
+        if (data && typeof data.ref === 'string') msg.ref = data.ref.slice(0, 40);
+        if (data && CHAT_KINDS.includes(data.kind)) msg.kind = data.kind; // aviso da ficha (descanso, teste contra a morte…)
         if (target) msg.toName = target.name;
         // quem recebe: todos; só o destinatário; ou só os mestres (sempre incluindo quem mandou)
         const send = (m) => {
@@ -574,6 +640,59 @@ class HostServer {
     return null;
   }
 
+  // lista Padrão (Open5e, dnd-data…): só nas campanhas de D&D 5e e de sistema próprio
+  _baseCatalog() { return SYSTEMS.completo(this.world && this.world.system) ? storage.getBaseCatalog() : { sources: {}, lists: {} }; }
+  // catálogo que os jogadores podem ver e pegar
+  _sharedCatalog() {
+    const pick = (list) => (list || []).filter((e) => e.shared);
+    // o que o mestre compartilhou + a lista padrão do jogo (sempre visível)
+    const base = this._baseCatalog();
+    const out = { item: CATALOG_BASE.merge('item', pick(this.world.items), base), ability: CATALOG_BASE.merge('ability', pick(this.world.abilities), base) };
+    for (const [kind, T] of Object.entries(SHEET_TRAITS)) out[kind] = CATALOG_BASE.merge(kind, pick(this.world[T.list]), base);
+    return out;
+  }
+  // ficha mudou: todos que estão com ela (outras abas também) e os mestres recebem a versão nova
+  _characterChanged(saved, exceptSocket) {
+    const io = this.io;
+    for (const [sid, q] of this.players) {
+      if (q.role === 'Mestre') io.to(sid).emit('gm:character', saved);
+      else if (q.characterId === saved.id) {
+        if (saved.name !== q.character) { q.character = saved.name; q.name = saved.name; }
+        if (sid !== exceptSocket) io.to(sid).emit('sheet', this._sheetFor(q));
+      }
+    }
+    this._emitPlayers();
+  }
+  // nome, cor e retrato do personagem na mensagem; retrato público fica liberado para todos verem
+  _speakerAs(msg, p, c, mode) {
+    msg.from = c.name; msg.as = c.id; msg.color = c.color || msg.color;
+    msg.player = p.role === 'Mestre' ? 'Mestre' : p.player;
+    if (c.portrait) { msg.portrait = c.portrait; if (mode === 'public') this._revealed.add(c.portrait); }
+  }
+  _sendChat(socketId, p, m) {
+    if (m.mode === 'public') return this.io.to(ROOM).emit('chat', m);
+    const ids = new Set([socketId]);
+    for (const [id, q] of this.players) if (q.role === 'Mestre') ids.add(id);
+    for (const id of ids) this.io.to(id).emit('chat', m);
+  }
+  // rola em nome do personagem com as regras do sistema; devolve { ok, roll } ou { ok:false, error }
+  _rollAs(socketId, p, c, spec, opts, mode, ref) {
+    const q = charcore.roll(spec, c, this.world.sheet, opts);
+    if (!q.ok) return q;
+    const r = dice.roll(q.formula);
+    if (!r) return { ok: false, error: { code: 'valor_invalido', message: `Não entendi a rolagem "${q.formula}".` } };
+    const m = { role: p.role, mode, at: Date.now(), roll: { ...r, label: q.label } };
+    this._speakerAs(m, p, c, mode);
+    if (typeof ref === 'string') m.ref = ref.slice(0, 40);
+    this._sendChat(socketId, p, m);
+    return { ok: true, roll: m.roll, ref: m.ref || null };
+  }
+  _sayAs(socketId, p, c, text, mode, kind) {
+    const m = { role: p.role, mode, at: Date.now(), text: CHAT_KINDS.includes(kind) ? String(text).slice(0, 300) : `*${String(text).slice(0, 200)}*` };
+    if (CHAT_KINDS.includes(kind)) m.kind = kind;
+    this._speakerAs(m, p, c, mode);
+    this._sendChat(socketId, p, m);
+  }
   // fichas que este jogador pode escolher (o mestre libera na aba Fichas e Jogadores)
   _charactersFor(rec) {
     if (!rec || !this.world) return [];
@@ -584,11 +703,14 @@ class HostServer {
   _sheetUses(rec, file) {
     const c = rec && rec.characterId && this.world && this.world.characters.find((x) => x.id === rec.characterId);
     if (!c) return false;
-    return assetRefs.characterAssets(c).has(file) || assetRefs.sheetAssets(this.world.sheet, { activeOnly: true }).has(file);
+    const sharedIcon = list => list.some(e => e.shared && e.icon === 'img:' + file);
+    return assetRefs.characterAssets(c).has(file) || assetRefs.sheetAssets(this.world.sheet, { activeOnly: true }).has(file)
+      || sharedIcon(this.world.items) || sharedIcon(this.world.abilities)
+      || Object.values(SHEET_TRAITS).some((T) => sharedIcon(this.world[T.list] || []));
   }
   _canUseAsset(rec, file) {
     return !!rec && (rec.role === 'Mestre' || usesAsset(playerScene(this.scene, rec), file) ||
-      !!(rec.granted && rec.granted.has(file)) || this._sheetUses(rec, file));
+      !!(rec.granted && rec.granted.has(file)) || this._sheetUses(rec, file) || this._revealed.has(file));
   }
   // o que o jogador vê da ficha dele (sem as notas do mestre e sem a lista de quem pode escolher)
   _sheetFor(rec) {

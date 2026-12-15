@@ -779,6 +779,15 @@
       fitted = true;
       apply();
     }
+    // vista inicial ao entrar na campanha: zoom normal (100%) com o centro do mapa no centro da área livre
+    function home() {
+      if (!scene) return;
+      const r = root.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      z = Math.min(MAX_Z, Math.max(MIN_Z, 1));
+      fitted = true;
+      centerOn((scene.cols * scene.cell) / 2, (scene.rows * scene.cell) / 2);
+    }
     // centro da área livre da tela, em coordenadas do mapa
     function viewCenter() {
       const r = root.getBoundingClientRect();
@@ -1712,7 +1721,7 @@
     tool = null;
     setTool('select');
     return {
-      setScene, setTool, fit, showPing, centerOn, viewCenter,
+      setScene, setTool, fit, home, showPing, centerOn, viewCenter,
       zoomBy: (f) => zoomAt(f),
       panBy(dx, dy = 0) { tx += dx; ty += dy; apply(); },
       worldAt: toWorld,

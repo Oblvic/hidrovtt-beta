@@ -241,3 +241,11 @@
 }
 
 .hm-tok.img { background-size: cover; background-position: center; }
+
+/* token com imagem: a imagem do personagem como ela é (sem cortar em círculo, sem anel) */
+.hm-tok.img { border-radius: 0; background-color: transparent; background-repeat: no-repeat; background-size: contain; background-position: center;
+  box-shadow: none; filter: drop-shadow(0 calc(3px / var(--hm-z, 1)) calc(6px / var(--hm-z, 1)) rgba(0, 0, 0, 0.6)); }
+.hm-tok.img.dragging { filter: drop-shadow(0 calc(6px / var(--hm-z, 1)) calc(12px / var(--hm-z, 1)) rgba(0, 0, 0, 0.7)) brightness(1.12); }
+.hm-tok.img.blocked { box-shadow: none; filter: grayscale(0.6) brightness(0.8) drop-shadow(0 0 calc(6px / var(--hm-z, 1)) #ff6b5e); }
+/* tamanho padrão: a imagem preenche o quadrado do token (1 casa × tamanho), sem arredondar; imagens em pé ficam presas pelo alto (cabeça) */
+.hm-tok.img { background-size: cover; background-position: center top; }

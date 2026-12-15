@@ -1,5 +1,6 @@
 // Processo principal do Electron: abre a janela, guarda as configurações e controla o servidor.
 const fs = require('fs');
+const SYSTEMS = require('../frontend/shared/systems');
 const path = require('path');
 const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, protocol, net } = require('electron');
 const { pathToFileURL } = require('url');
@@ -174,8 +175,55 @@ handle('table:load', (id) => {
     accent: w.playerPage.theme.accent,
     scenes: w.scenes, activeScene: w.activeScene, startScene: w.startScene, hotbar: w.hotbar,
     characters: w.characters, items: w.items, abilities: w.abilities, sheet: w.sheet,
+    races: w.races, backgrounds: w.backgrounds, classes: w.classes, languages: w.languages, proficiencies: w.proficiencies, origins: w.origins,
+    // lista Padrão (Open5e, D&D 5e API, dnd-data): só em D&D 5e e sistema próprio
+    base: SYSTEMS.completo(w.system) ? storage.getBaseCatalog() : { sources: {}, lists: {} }, baseOk: SYSTEMS.completo(w.system),
   };
 });
+// Lista Padrão: fontes que o mestre traz (vale para todas as campanhas)
+//  - Open5e: baixa da internet (livros abertos)
+//  - dnd-data: lê os arquivos que o mestre baixou no computador (o jogo não traz esse conteúdo)
+const open5e = require('../frontend/shared/open5eapi');
+const dnddata = require('../frontend/shared/dnddata');
+// guardada uma vez para o computador todo, fora das pastas das campanhas
+app.whenReady().then(() => storage.setBaseCatalogFile(path.join(app.getPath('documents'), 'Hidro VTT', 'catalogo-padrao.json')));
+let baseSync = null;
+const progress = (p) => { const win = BrowserWindow.getAllWindows()[0]; try { if (win && !win.isDestroyed()) win.webContents.send('catalog:progress', p); } catch {} };
+const dnd5eapi = require('../frontend/shared/dnd5eapi');
+// "open5e" (padrão) ou "dnd5eapi" (D&D 5e API, o que existe em português)
+handle('catalog:sync', (fonte) => {
+  if (baseSync) return baseSync;
+  const pt = fonte === 'dnd5eapi';
+  baseSync = (pt ? dnd5eapi : open5e).baixar(fetch, progress)
+    .then((data) => storage.saveBaseSource(pt ? 'dnd5eapi' : 'open5e', data))
+    .finally(() => { baseSync = null; });
+  return baseSync;
+});
+// "Carregar base de dados": o mestre escolhe a pasta do dnd-data (a do repositório, a pasta data/ ou node_modules/dnd-data)
+handle('catalog:importFolder', async () => {
+  if (baseSync) return baseSync;
+  const win = BrowserWindow.getAllWindows()[0];
+  const r = await dialog.showOpenDialog(win, { title: 'Pasta do dnd-data (com items.json, spells.json…)', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  baseSync = (async () => {
+    const root = r.filePaths[0];
+    const dir = [root, path.join(root, 'data')].find((d) => fs.existsSync(path.join(d, 'spells.json')) || fs.existsSync(path.join(d, 'items.json')));
+    if (!dir) throw new Error('Essa pasta não tem os arquivos do dnd-data (items.json, spells.json, classes.json, species.json, backgrounds.json).');
+    const files = {};
+    for (const [i, name] of dnddata.FILES.entries()) {
+      const f = path.join(dir, name + '.json');
+      progress({ etapa: 'Lendo ' + name, feitos: i, total: dnddata.FILES.length });
+      if (!fs.existsSync(f)) continue;
+      if (fs.statSync(f).size > 150 * 1024 * 1024) throw new Error(`${name}.json é grande demais.`);
+      try { files[name] = JSON.parse(await fs.promises.readFile(f, 'utf8')); } catch { throw new Error(`${name}.json não é um JSON válido.`); }
+    }
+    progress({ etapa: 'Convertendo', feitos: dnddata.FILES.length, total: dnddata.FILES.length });
+    return storage.saveBaseSource('dnd-data', dnddata.converter(files));
+  })().finally(() => { baseSync = null; });
+  return baseSync;
+});
+handle('catalog:remove', (fonte) => storage.removeBaseSource(String(fonte)));
+handle('catalog:base', () => storage.getBaseCatalog());
 // Fichas e Jogadores: cada ficha/item/habilidade é gravado sozinho (não sobrescreve o que o jogador mudou em outra)
 const liveWorld = (id) => server.running && server.world && server.world.id === id;
 handle('comp:save', (id, kind, obj) => {

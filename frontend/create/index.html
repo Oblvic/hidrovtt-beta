@@ -30,9 +30,14 @@
         <div class="grid-2">
           <div class="card">
             <label>Nome da campanha <input id="name" type="text" maxlength="60" placeholder="A Queda de Vel'Amar" /></label>
-            <label>Sistema
+            <label>Sistema <small class="sys-legend"><span class="ok">✓ suporte completo</span> · <span class="bad">⚠ suporte parcial</span></small>
               <select id="system"></select>
             </label>
+            <div id="system-warn" class="sys-warn" hidden tabindex="0" role="note" aria-describedby="system-warn-tip">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18v.01"/></svg>
+              <span>Não temos suporte completo para esse sistema ainda.</span>
+              <div id="system-warn-tip" class="sys-warn-tip" role="tooltip">Para esse sistema o HidroVTT ainda não tem <b>ficha padrão</b>, nem <b>API</b> ou <b>dados próprios</b> (raças, classes, itens, magias…). O mestre vai ter que organizar esses detalhes manualmente: montar a ficha no <b>Modelo da ficha</b> e cadastrar as listas em <b>Fichas e Jogadores</b>.</div>
+            </div>
             <label id="custom-wrap" hidden>Nome do sistema próprio <input id="system-custom" type="text" maxlength="60" /></label>
             <div class="label">Descrição <small>monte com subtítulos, textos e imagens</small></div>
             <div class="blocks" id="blocks"></div>
@@ -173,6 +178,7 @@
   </div>
 
   <script src="../shared/player-page.js"></script>
+  <script src="../shared/systems.js"></script>
   <script src="create.js"></script>
 </body>
 </html>

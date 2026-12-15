@@ -585,11 +585,94 @@ test('modelo da ficha: fórmulas, blocos validados, modo livre e rolagem pelo ch
   assert.deepEqual(storage.getWorld(f.world.id).characters[0].players, []);
 });
 
+test('catálogo da ficha respeita a seleção do jogador e a publicação pelo mestre', async t => {
+  const f = await fixture(t);
+  const alice = await f.join('Alice');
+  const bob = await f.join('Bob');
+  const icon = storage.addAsset(f.world.id, { name: 'arco.png', data: png });
+  storage.saveComp(f.world.id, 'character', { id: 'arqueira', name: 'Arqueira', players: [alice.you.playerId] });
+  const bow = storage.saveComp(f.world.id, 'item', { id: 'arco', name: 'Arco', icon: 'img:' + icon.file, shared: true, attr: 'des', dice: '1d6' });
+  storage.saveComp(f.world.id, 'ability', { id: 'salto', name: 'Salto', shared: true });
+  storage.saveComp(f.world.id, 'ability', { id: 'segredo', name: 'Segredo' });
+  f.host.compChanged('character');
+  const catalog = player => ack(player.socket, 'sheet:catalog', { characterId: 'arqueira' });
+  assert.equal((await catalog(alice)).ok, false);
+  await ack(alice.socket, 'player:setup', { character: 'arqueira' });
+  const entries = await catalog(alice);
+  assert.deepEqual(entries.items.filter((e) => !e.builtin), [bow]);
+  assert.deepEqual(entries.abilities.filter((e) => !e.builtin).map(e => e.id), ['salto']);
+  assert.equal((await catalog(bob)).ok, false);
+  assert.equal(await assetStatus(f, bob, icon.file), 403);
+  assert.equal(await assetStatus(f, alice, icon.file), 200);
+  storage.saveComp(f.world.id, 'item', { ...bow, shared: false });
+  f.host.compChanged('item');
+  assert.deepEqual((await catalog(alice)).items.filter((e) => !e.builtin), []);
+  assert.equal(await assetStatus(f, alice, icon.file), 403);
+});
+
+test('transparência preserva posições, fórmulas e cores de modelos existentes', () => {
+  const { DEFAULT } = require('../frontend/shared/sheetdefault');
+  const old = structuredClone(DEFAULT);
+  delete old.layout.transparent;
+  old.layout.blocks[0].x = 37;
+  old.attrs[0].roll = '2d6+{mod}';
+  const clean = storage.cleanSheet(old);
+  assert.equal(clean.layout.transparent, true);
+  assert.equal(clean.layout.blocks[0].x, 37);
+  assert.equal(clean.attrs[0].roll, '2d6+{mod}');
+  old.layout.theme.bg = '#563922';
+  assert.equal(storage.cleanSheet(old).layout.transparent, false);
+  old.layout.transparent = true;
+  assert.equal(storage.cleanSheet(old).layout.transparent, true);
+});
+
 async function assetStatus(f, player, file) {
   const response = await fetch(`http://127.0.0.1:${f.port}/campaign/asset/${file}?session=${player.assetToken}`);
   await response.arrayBuffer();
   return response.status;
 }
+
+// adaptado na 0.19: a ponte passou a falar por pedidos (hv: 2); o que se verifica é o mesmo
+function customDoc(custom, legacy, extra = {}) {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../frontend/shared/sheetframe.js'), 'utf8');
+  const outer = { window: { addEventListener() {} }, document: { currentScript: { src: 'http://localhost/shared/sheetframe.js' } }, URL };
+  vm.runInNewContext(src, outer);
+  const CC = require('../frontend/shared/charcore');
+  const D = require('../frontend/shared/sheetdefault');
+  const state = { view: CC.view(legacy.character, D.DEFAULT), legacy, perms: CC.perms('jogador'), schema: CC.schema(D.DEFAULT), online: true, preview: false, viewer: legacy.viewer, seq: 1 };
+  return outer.window.HidroSheetFrame.buildDoc(custom, { token: 'canal', state, ...extra });
+}
+test('ponte da ficha custom entrega dados e encaminha ações ao VTT', async () => {
+  const vm = require('node:vm');
+  const html = customDoc({ html: '', js: '' }, {
+    character: { id: 'iris', name: 'Íris', attrs: { for: 16 } }, viewer: { name: 'Lia' },
+    items: [{ id: 'arco', name: 'Arco' }], abilities: [{ id: 'salto', name: 'Salto' }],
+  });
+  const messages = [];
+  const inner = { parent: { postMessage: m => messages.push(m) }, addEventListener() {}, setTimeout, clearTimeout, Promise,
+    document: { readyState: 'loading', addEventListener() {} } };
+  inner.window = inner;
+  vm.runInNewContext([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], inner);
+  let updates = 0, first = null;
+  const bridge = inner.HidroVTT.conectar({ aoAtualizar: (d, info) => { updates++; first = info; } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(updates, 1);
+  assert.equal(first.inicial, true);
+  assert.equal(bridge.entrada.personagem().id, 'iris');
+  assert.equal(bridge.entrada.personagem().character.name, 'Íris', 'dados.character continua existindo');
+  assert.equal(bridge.entrada.jogador().name, 'Lia');
+  assert.equal(bridge.entrada.dados().items[0].id, 'arco');
+  bridge.saida.gravar('attrs.for', 18).catch(() => {});
+  bridge.saida.rolar('check:for').catch(() => {});
+  bridge.saida.item.roll('arco').catch(() => {});
+  bridge.saida.habilidade.roll('salto').catch(() => {});
+  const reqs = messages.filter((m) => m.t === 'req');
+  assert.ok(reqs.every((m) => m.hv === 2 && m.ch === 'canal'));
+  assert.deepEqual(JSON.parse(JSON.stringify(reqs.map((m) => [m.m, m.a.ops ? m.a.ops[0] : m.a.spec]))),
+    [['ops', { op: 'set', path: 'attributes.for', value: 18 }], ['roll', 'check:for'], ['roll', 'item:arco'], ['roll', 'ability:salto']]);
+  bridge.desconectar();
+});
 
 test('ícones enviados pelo jogador não concedem acesso a imagens secretas', async (t) => {
   const f = await fixture(t);
@@ -683,17 +766,16 @@ test('referências de código aceitam somente arquivos locais declarados pelo me
 
 test('ficha custom recebe dados e endereço de ativo antes do JavaScript do mestre', () => {
   const vm = require('node:vm');
-  const src = fs.readFileSync(path.join(__dirname, '../frontend/shared/sheetframe.js'), 'utf8');
-  const outer = { window: { addEventListener() {} }, document: { currentScript: { src: 'http://localhost/shared/sheetframe.js' } }, URL };
-  vm.runInNewContext(src, outer);
   const name = '</script><script>throw new Error("injetado")</script>';
-  const html = outer.window.HidroSheetFrame.buildDoc({ html: '<img id="brasao">', js: "window.testResult={name:hidro.get('name'),asset:hidro.asset('brasao.png')};" }, { data: { character: { name } }, assetTpl: '/campaign/asset/__X__?session=teste' });
+  const html = customDoc({ html: '<img id="brasao">', js: "window.testResult={name:hidro.get('name'),asset:hidro.asset('brasao.png'),v2:HidroVTT.conectar({}).dados.name};" },
+    { character: { name } }, { assetTpl: '/campaign/asset/__X__?session=teste' });
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 2);
-  const inner = { parent: { postMessage() {} }, addEventListener() {}, document: { readyState: 'loading', addEventListener() {} } };
+  const inner = { parent: { postMessage() {} }, addEventListener() {}, setTimeout, clearTimeout, Promise, document: { readyState: 'loading', addEventListener() {} } };
   inner.window = inner;
   for (const script of scripts) vm.runInNewContext(script[1], inner);
   assert.equal(inner.testResult.name, name);
+  assert.equal(inner.testResult.v2, name);
   assert.equal(inner.testResult.asset, '/campaign/asset/brasao.png?session=teste');
 });
 

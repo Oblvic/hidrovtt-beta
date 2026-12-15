@@ -115,7 +115,7 @@
     }
     for (const f of tpl.fields || []) if (f.type === 'number') vars[f.key] = Number((c.fields || {})[f.key]) || 0;
     for (const r of tpl.res || []) {
-      const v = (c.res || {})[r.key] || { cur: r.max, max: r.max };
+      const v = (c.res || {})[r.key] || { cur: r.empty ? 0 : r.max, max: r.max };
       vars[r.key] = v.cur; vars[r.key + '_max'] = v.max;
     }
     const stat = {};

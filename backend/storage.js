@@ -55,6 +55,7 @@ const DEFAULT_PAGE = {
 
 function setDataDir(dir) {
   dataDir = dir;
+  baseCache = null;
 }
 function ensureDir() {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -494,7 +495,9 @@ function getWorld(id) {
     w.characters = (Array.isArray(w.characters) ? w.characters : []).map(cleanCharacter).filter(Boolean);
     w.items = (Array.isArray(w.items) ? w.items : []).map((e, i) => cleanEntry(e, i, 'item', false)).filter(Boolean);
     w.abilities = (Array.isArray(w.abilities) ? w.abilities : []).map((e, i) => cleanEntry(e, i, 'ability', false)).filter(Boolean);
-    w.sheet = cleanSheet(w.sheet);
+    // catálogos de características: raças, antecedentes, classes, línguas, proficiências, origens
+    for (const [kind, T] of Object.entries(SHEET_DEFAULTS.TRAITS)) w[T.list] = uniqueIds((Array.isArray(w[T.list]) ? w[T.list] : []).map((e, i) => cleanTrait(e, i, kind)).filter(Boolean));
+    w.sheet = cleanSheet(w.sheet, w.system);
     w.cover = w.cover || null;
     if (!Array.isArray(w.blocks)) w.blocks = w.description ? [{ type: 'text', text: w.description }] : [];
     Object.assign(w, cleanTable(w));
@@ -663,6 +666,7 @@ const SHEET_KEY = /^[a-z0-9_]{1,24}$/;
 const SHEET_DEFAULTS = require('../frontend/shared/sheetdefault');
 const ENTRY_ICONS = require('../frontend/shared/entryicons');
 const DEFAULT_SHEET = SHEET_DEFAULTS.DEFAULT;
+const SYSTEMS = require('../frontend/shared/systems');
 const keyName = (x, i, prefix) => ({
   key: typeof x.key === 'string' && SHEET_KEY.test(x.key) ? x.key : `${prefix}${i + 1}`,
   name: String(x.name || '').trim().slice(0, 40) || `${prefix.toUpperCase()} ${i + 1}`,
@@ -684,29 +688,48 @@ function cleanBlock(b, i) {
     w: Math.round(clamp(b.w, 8, 4000, 100)), h: Math.round(clamp(b.h, 8, 4000, 40)), p,
   };
 }
-function cleanSheet(s) {
-  // modelo da versão anterior (sem folha de blocos): volta ao modelo padrão
-  if (!s || typeof s !== 'object' || !s.layout) return JSON.parse(JSON.stringify(DEFAULT_SHEET));
+// system: o sistema da campanha. A ficha padrão de D&D (e a troca automática para a versão nova dela) só vale
+// para D&D 5e e sistema próprio; nos outros a ficha começa com o básico (SHEET_DEFAULTS.GENERIC).
+function cleanSheet(s, system) {
+  const full = SYSTEMS.completo(system);
+  // modelo da versão anterior (sem folha de blocos) ou campanha nova: volta ao modelo inicial do sistema
+  if (!s || typeof s !== 'object' || !s.layout) return JSON.parse(JSON.stringify(SHEET_DEFAULTS.forSystem(system)));
   const D = DEFAULT_SHEET;
   const list = (v, max) => (Array.isArray(v) ? v : []).slice(0, max).filter((x) => x && typeof x === 'object');
   const roll = (v) => oneLine(v, 120);
   const rules = s.rules && typeof s.rules === 'object' ? s.rules : {};
   const th = s.layout.theme && typeof s.layout.theme === 'object' ? s.layout.theme : {};
   const cu = s.custom && typeof s.custom === 'object' ? s.custom : {};
+  // Reconhece os três blocos da disposição original. Outros layouts continuam
+  // com os recursos que o mestre tenha configurado.
+  const originalResources = [['b12', 'fome', 514, 376], ['b13', 'sede', 652, 376], ['b14', 'tochas', 514, 458]];
+  const blocks = list(s.layout.blocks, 150);
+  const oldDefault = originalResources.every(([id, key, x, y]) =>
+    blocks.some(b => b.id === id && b.type === 'res' && b.p?.key === key && b.x === x && b.y === y && b.w === 132 && b.h === 74));
+  // disposição padrão antiga, sem mudanças do mestre: passa para a ficha padrão nova (0.20)
+  const kept = blocks.filter(b => !oldDefault || !originalResources.some(([id]) => b.id === id));
+  if (full && SHEET_DEFAULTS.isPrevDefault({ blocks: kept })) return cleanSheet(SHEET_DEFAULTS.upgrade({ ...s, layout: { ...s.layout, blocks: kept } }), system);
   return {
     attrs: uniqueKeys(list(s.attrs, 30).map((x, i) => ({ ...keyName(x, i, 'a'), abbr: oneLine(x.abbr, 6), def: Math.round(clamp(x.def, -999, 9999, 10)), roll: roll(x.roll), saveRoll: roll(x.saveRoll) }))),
-    res: uniqueKeys(list(s.res, 12).map((x, i) => ({ ...keyName(x, i, 'r'), max: Math.round(clamp(x.max, 0, 99999, 10)), color: COLOR_OR(x.color, '#5ab4ff') }))),
-    fields: uniqueKeys(list(s.fields, 40).map((x, i) => ({ ...keyName(x, i, 'c'), type: ['text', 'number', 'long'].includes(x.type) ? x.type : 'text' }))),
+    res: uniqueKeys(list(s.res, 24).map((x, i) => ({ ...keyName(x, i, 'r'), max: Math.round(clamp(x.max, 0, 99999, 10)), color: COLOR_OR(x.color, '#5ab4ff'), ...(x.empty === true ? { empty: true } : {}) }))),
+    fields: uniqueKeys(list(s.fields, 40).map((x, i) => ({ ...keyName(x, i, 'c'), type: ['text', 'number', 'long'].includes(x.type) ? x.type : 'text' })))
+      // nomes antigos do modelo padrão para o campo de raça
+      .map((f) => (f.key === 'origem' && ['Raça / origem', 'Espécie'].includes(f.name) ? { ...f, name: 'Raça' } : f)),
     stats: uniqueKeys(list(s.stats, 40).map((x, i) => ({ ...keyName(x, i, 'e'), formula: oneLine(x.formula, 200) }))),
     skills: uniqueKeys(list(s.skills, 80).map((x, i) => ({ ...keyName(x, i, 'p'), attr: typeof x.attr === 'string' && SHEET_KEY.test(x.attr) ? x.attr : '', roll: roll(x.roll) }))),
     rules: {
       mod: oneLine(rules.mod, 120) || D.rules.mod, check: roll(rules.check) || D.rules.check,
       skill: roll(rules.skill) || D.rules.skill, save: roll(rules.save) || D.rules.save, saves: rules.saves !== false,
+      playerEntries: rules.playerEntries !== false, // jogador pode criar itens/habilidades próprios na ficha
     },
+    // papéis: qual recurso é a vida, qual campo é o nível etc. (usados pelos atalhos hp, level, ac, speed, initiative)
+    roles: Object.fromEntries(['hp', 'level', 'ac', 'speed', 'initiative', 'hitDice', 'deathOk', 'deathFail', 'inspiration', 'xp', 'spellSlots'].map((k) => [k, typeof (s.roles || {})[k] === 'string' && SHEET_KEY.test(s.roles[k]) ? s.roles[k] : ''])),
     layout: {
       w: Math.round(clamp(s.layout.w, 200, 3000, D.layout.w)), h: Math.round(clamp(s.layout.h, 120, 3000, D.layout.h)),
+      transparent: typeof s.layout.transparent === 'boolean' ? s.layout.transparent : !th.bg || th.bg === D.layout.theme.bg,
+      ornate: s.layout.ornate === true, // ornamentos (molduras, cantos, escudos)
       theme: Object.fromEntries(['bg', 'panel', 'line', 'accent', 'text', 'muted'].map((k) => [k, COLOR_OR(th[k], D.layout.theme[k])])),
-      blocks: uniqueIds(list(s.layout.blocks, 150).map((b, i) => cleanBlock(b, i)).filter(Boolean)),
+      blocks: uniqueIds(kept.map((b, i) => cleanBlock(b, i)).filter(Boolean)),
     },
     custom: {
       on: cu.on === true, html: txt(cu.html, CARD_MAX), css: txt(cu.css, CARD_MAX), js: txt(cu.js, CARD_MAX),
@@ -730,12 +753,133 @@ function cleanEntry(e, i, kind, owned) {
   out.attr = typeof e.attr === 'string' && SHEET_KEY.test(e.attr) ? e.attr : '';
   out.mod = Math.round(clamp(e.mod, -999, 999, 0));
   out.range = txt(e.range, 30);
-  if (kind === 'ability') out.cost = txt(e.cost, 30);
-  if (kind === 'item') { out.weight = txt(e.weight, 20); out.value = txt(e.value, 30); }
+  if (kind === 'ability') {
+    out.cost = txt(e.cost, 30);
+    // usos (ex.: 3 por descanso) e recurso gasto ao usar (ex.: 2 de PM)
+    out.usesMax = Math.round(clamp(e.usesMax, 0, 999, 0));
+    out.uses = Math.round(clamp(e.uses == null ? out.usesMax : e.uses, 0, out.usesMax, out.usesMax));
+    out.resource = typeof e.resource === 'string' && SHEET_KEY.test(e.resource) ? e.resource : '';
+    out.resourceCost = Math.round(clamp(e.resourceCost, 0, 9999, 0));
+    out.recharge = txt(e.recharge, 40);
+  }
+  if (kind === 'item') {
+    out.weight = txt(e.weight, 20); out.value = txt(e.value, 30);
+    out.consumable = !!e.consumable;            // usar gasta 1 da quantidade
+    out.chargesMax = Math.round(clamp(e.chargesMax, 0, 999, 0));
+    out.charges = Math.round(clamp(e.charges == null ? out.chargesMax : e.charges, 0, out.chargesMax, out.chargesMax));
+  }
+  if (!owned) out.shared = !!e.shared; // catálogo: jogadores podem ver e pegar
   if (owned) {
     if (kind === 'item') { out.qty = Math.round(clamp(e.qty, 0, 99999, 1)); out.equipped = !!e.equipped; }
     out.src = cleanId(e.src, '');
   }
+  return out;
+}
+// ---------- lista Padrão (fontes baixadas/carregadas pelo mestre, igual para todas as campanhas) ----------
+// Cada fonte (open5e = API Open5e; dnd-data = arquivos do dnd-data que o mestre tem) entra e sai sozinha;
+// as entradas guardam a fonte (fonte) e o livro (book).
+let baseCache = null;
+let baseFileOverride = '';
+// o app guarda em Documentos\Hidro VTT\catalogo-padrao.json (setBaseCatalogFile); sem isso, dentro da pasta de dados
+const baseFile = () => baseFileOverride || path.join(dataDir, '.catalogo-padrao.json');
+function setBaseCatalogFile(file) { baseFileOverride = file || ''; baseCache = null; }
+const BASE_SOURCES = { open5e: 'Open5e', dnd5eapi: 'D&D 5e API (português)', 'dnd-data': 'D&D (dnd-data)', legado: 'D&D 5e API (antiga)' };
+const BASE_MAX = 40000;
+// id curto e estável: srd-<tipo>-<hash da fonte + chave>
+function hash32(str, seed) { let h = seed >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
+const BASE_KIND = { item: 'it', ability: 'hb', race: 'rc', background: 'bg', class: 'cl', language: 'lg', proficiency: 'pf', origin: 'or' };
+const baseId = (kind, key) => `srd-${BASE_KIND[kind] || 'x'}-${hash32(key, 2166136261)}${hash32(key, 374761393)}`.slice(0, 40);
+function cleanBaseCatalog(data) {
+  data = data || {};
+  const lists = data.lists || {};
+  const out = {};
+  for (const kind of ['item', 'ability', ...Object.keys(SHEET_DEFAULTS.TRAITS)]) {
+    const seen = new Set();
+    out[kind] = (Array.isArray(lists[kind]) ? lists[kind] : []).slice(0, BASE_MAX).map((e, i) => {
+      if (!e || typeof e !== 'object') return null;
+      const fonte = BASE_SOURCES[e.fonte] ? e.fonte : 'legado';
+      const id = typeof e.id === 'string' && /^srd-[a-z0-9-]{1,36}$/.test(e.id) ? e.id : baseId(kind, `${fonte}|${e.api || e.name}|${e.book || ''}`);
+      const c = kind === 'item' || kind === 'ability' ? cleanEntry({ ...e, id }, i, kind, false) : cleanTrait({ ...e, id }, i, kind);
+      if (!c || seen.has(id)) return null;
+      seen.add(id);
+      const x = { ...c, id, desc: txt(e.desc, 12000), book: txt(e.book, 60), fonte, shared: true, builtin: true };
+      const meta = cleanBaseMeta(e.meta);
+      if (meta) x.meta = meta;
+      if (e.magic) x.magic = true;
+      return x;
+    }).filter(Boolean);
+  }
+  // fontes: { open5e: { fetchedAt, count } }; arquivo antigo (uma fonte só) vira "legado"
+  const sources = {};
+  const src = data.sources && typeof data.sources === 'object' ? data.sources : data.fetchedAt ? { legado: { fetchedAt: data.fetchedAt } } : {};
+  for (const [k, v] of Object.entries(src)) if (BASE_SOURCES[k] && v) sources[k] = { label: BASE_SOURCES[k], fetchedAt: txt(v.fetchedAt, 40), count: Object.values(out).reduce((n, l) => n + l.filter((e) => e.fonte === k).length, 0) };
+  return { sources, lists: out };
+}
+// dados para os filtros avançados (escola e classes da magia, raridade, subclasse de…)
+function cleanBaseMeta(m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = {};
+  const t = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : '');
+  if (Number.isInteger(m.level) && m.level >= 0 && m.level <= 9) out.level = m.level;
+  if (t(m.school, 30)) out.school = t(m.school, 30);
+  if (Array.isArray(m.classes)) { const c = [...new Set(m.classes.map((x) => t(x, 40)).filter(Boolean))].slice(0, 20); if (c.length) out.classes = c; }
+  if (Number.isInteger(m.rarity) && m.rarity >= 0 && m.rarity <= 6) out.rarity = m.rarity;
+  if (t(m.parent, 60)) out.parent = t(m.parent, 60);
+  if (t(m.caster, 20)) out.caster = t(m.caster, 20);
+  for (const k of ['conc', 'ritual', 'attune', 'magic', 'sub']) if (m[k] === true) out[k] = true;
+  return Object.keys(out).length ? out : null;
+}
+const EMPTY_BASE = () => ({ sources: {}, lists: {} });
+function getBaseCatalog() {
+  const f = baseFile();
+  let mtime = 0;
+  try { mtime = fs.statSync(f).mtimeMs; } catch { return EMPTY_BASE(); }
+  if (baseCache && baseCache.mtime === mtime) return baseCache.data;
+  let data;
+  try { data = cleanBaseCatalog(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch { data = EMPTY_BASE(); }
+  baseCache = { mtime, data };
+  return data;
+}
+function writeBase(data) {
+  const clean = cleanBaseCatalog(data);
+  fs.mkdirSync(path.dirname(baseFile()), { recursive: true });
+  const tmp = baseFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(clean));
+  fs.renameSync(tmp, baseFile());
+  baseCache = null;
+  return clean;
+}
+// troca só as entradas de uma fonte (as das outras fontes ficam)
+function saveBaseSource(fonte, data) {
+  if (!BASE_SOURCES[fonte] || fonte === 'legado') throw new Error('Fonte desconhecida.');
+  const cur = getBaseCatalog();
+  const lists = {};
+  const kinds = new Set([...Object.keys(cur.lists), ...Object.keys((data && data.lists) || {})]);
+  for (const k of kinds) lists[k] = [...(cur.lists[k] || []).filter((e) => e.fonte !== fonte), ...(((data && data.lists) || {})[k] || []).map((e) => ({ ...e, id: undefined, fonte }))];
+  return writeBase({ sources: { ...cur.sources, [fonte]: { fetchedAt: (data && data.fetchedAt) || new Date().toISOString() } }, lists });
+}
+function removeBaseSource(fonte) {
+  const cur = getBaseCatalog();
+  const lists = {};
+  for (const [k, l] of Object.entries(cur.lists)) lists[k] = l.filter((e) => e.fonte !== fonte);
+  const sources = { ...cur.sources }; delete sources[fonte];
+  return writeBase({ sources, lists });
+}
+// compatibilidade: gravar uma lista inteira (vira a fonte "open5e")
+const saveBaseCatalog = (data) => saveBaseSource('open5e', data);
+
+// raça, antecedente, classe, língua, proficiência ou origem do catálogo da campanha
+function cleanTrait(e, i, kind) {
+  e = e || {};
+  const name = String(e.name || '').trim().slice(0, 60);
+  if (!name) return null;
+  const T = SHEET_DEFAULTS.TRAITS[kind];
+  const out = {
+    id: cleanId(e.id, `${T.prefix}-${i + 1}`), name, tag: txt(e.tag, 30).trim(), details: txt(e.details, 160), desc: txt(e.desc, 5000),
+    icon: ENTRY_ICONS.valid(e.icon) ? e.icon : '',
+    shared: e.shared !== false, // características ficam visíveis aos jogadores, salvo se o mestre esconder
+  };
+  if (kind === 'class') out.hitDie = /^d\d{1,3}$/.test(String(e.hitDie || '')) ? String(e.hitDie) : '';
   return out;
 }
 const PLAYER_ID = /^[0-9a-f-]{36}$/;
@@ -754,6 +898,8 @@ function cleanCharacter(c, i) {
     id: cleanId(c.id, `ficha-${i + 1}`),
     name, subtitle: txt(c.subtitle, 60).trim(),
     kind: c.kind === 'npc' ? 'npc' : 'pc',
+    // categoria do NPC na aba Tokens: '' (NPC) ou 'monstro'
+    cat: c.kind === 'npc' && c.cat === 'monstro' ? 'monstro' : '',
     color: isColor(c.color) ? c.color : '#5ab4ff',
     // jogadores que podem escolher esta ficha ao entrar na mesa (ids das contas)
     players: [...new Set((Array.isArray(c.players) ? c.players : []).filter((p) => typeof p === 'string' && PLAYER_ID.test(p)))].slice(0, 50),
@@ -762,15 +908,18 @@ function cleanCharacter(c, i) {
     items: uniqueIds((Array.isArray(c.items) ? c.items : []).slice(0, 300).map((e, k) => cleanEntry(e, k, 'item', true)).filter(Boolean)),
     abilities: uniqueIds((Array.isArray(c.abilities) ? c.abilities : []).slice(0, 300).map((e, k) => cleanEntry(e, k, 'ability', true)).filter(Boolean)),
     notes: txt(c.notes, 20000),
+    conditions: [...new Set((Array.isArray(c.conditions) ? c.conditions : []).map((x) => oneLine(x, 30).trim()).filter(Boolean))].slice(0, 30),
     gmNotes: txt(c.gmNotes, 20000), // só o mestre vê
+    rev: Math.round(clamp(c.rev, 0, 1e12, 0)), // revisão: sobe a cada gravação
   };
 }
-const COMP_LISTS = { character: 'characters', item: 'items', ability: 'abilities' };
+const COMP_LISTS = { character: 'characters', item: 'items', ability: 'abilities', ...Object.fromEntries(Object.entries(SHEET_DEFAULTS.TRAITS).map(([k, T]) => [k, T.list])) };
 function cleanComp(kind, obj, i) {
   if (kind === 'character') return cleanCharacter(obj, i);
+  if (SHEET_DEFAULTS.TRAITS[kind]) return cleanTrait(obj, i, kind);
   return cleanEntry(obj, i, kind, false);
 }
-const COMP_MAX = { characters: 300, items: 1000, abilities: 1000 };
+const COMP_MAX = { characters: 300, items: 1000, abilities: 1000, ...Object.fromEntries(Object.values(SHEET_DEFAULTS.TRAITS).map((T) => [T.list, 500])) };
 // grava (cria ou substitui) uma ficha, item ou habilidade; devolve a versão limpa
 function saveComp(id, kind, obj) {
   const key = COMP_LISTS[kind];
@@ -781,6 +930,7 @@ function saveComp(id, kind, obj) {
   const clean = cleanComp(kind, obj, list.length);
   if (!clean) throw new Error('Dê um nome.');
   const i = list.findIndex((x) => x.id === clean.id);
+  if (kind === 'character') clean.rev = (i >= 0 ? list[i].rev || 0 : 0) + 1;
   if (i >= 0) list[i] = clean;
   else {
     if (list.length >= COMP_MAX[key]) throw new Error('Limite atingido.');
@@ -801,7 +951,7 @@ function deleteComp(id, kind, objId) {
 function saveSheet(id, sheet) {
   const w = getWorld(id);
   if (!w) throw new Error('Campanha não encontrada.');
-  w.sheet = cleanSheet(sheet);
+  w.sheet = cleanSheet(sheet, w.system);
   saveWorld(w);
   return w.sheet;
 }
@@ -920,4 +1070,4 @@ function mediaPath(world, kind, index) {
   return fs.existsSync(full) ? full : null;
 }
 
-module.exports = { registerPlayer, claimPlayer, removePlayer, saveComp, deleteComp, saveSheet, listPlayers, cleanCharacter, cleanSheet, cleanTemplate, cleanDrawing, saveTable, saveScene, getPlayers, addPlayer, cleanScene, listAssets, addAsset, deleteAsset, assetPath, setDataDir, listWorlds, getWorld, getWorldForEdit, createWorld, updateWorld, deleteWorld, touchWorld, mediaPath, dataDirPath: () => dataDir, FONTS, DEFAULT_PAGE, CUSTOM_FONT };
+module.exports = { getBaseCatalog, saveBaseCatalog, saveBaseSource, removeBaseSource, setBaseCatalogFile, cleanBaseCatalog, registerPlayer, claimPlayer, removePlayer, saveComp, deleteComp, saveSheet, listPlayers, cleanCharacter, cleanSheet, cleanTemplate, cleanDrawing, saveTable, saveScene, getPlayers, addPlayer, cleanScene, listAssets, addAsset, deleteAsset, assetPath, setDataDir, listWorlds, getWorld, getWorldForEdit, createWorld, updateWorld, deleteWorld, touchWorld, mediaPath, dataDirPath: () => dataDir, FONTS, DEFAULT_PAGE, CUSTOM_FONT };

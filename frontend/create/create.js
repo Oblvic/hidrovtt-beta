@@ -7,12 +7,7 @@ const ASSETS = '../../assets/base';
 const $ = (s) => document.querySelector(s);
 const MAX_BYTES = 15 * 1024 * 1024;
 
-const SYSTEMS = [
-  ['Fantasia', ['D&D 5e (2014)', 'D&D 5e (2024)', 'Pathfinder 2e', 'Pathfinder 1e', 'Tormenta20', 'Old Dragon 2e', 'Daggerheart', '13th Age', 'Dungeon World', 'Warhammer Fantasy Roleplay 4e']],
-  ['Horror e Investigação', ['Ordem Paranormal', 'Call of Cthulhu 7e', 'Vampiro: A Máscara 5e', 'Lobisomem: O Apocalipse 5e', 'Kult: Divinity Lost', 'Mothership']],
-  ['Ficção científica', ['Starfinder', 'Cyberpunk RED', 'Shadowrun 6e', 'Star Wars (FFG / Genesys)', 'Alien RPG', 'Lancer']],
-  ['Genéricos e outros', ['Savage Worlds', 'GURPS 4e', 'Fate', '3D&T Victory', 'Mutants & Masterminds 3e', 'Blades in the Dark', 'Cypher System']],
-];
+const SYSTEMS = window.HidroSystems.SYSTEMS; // lista em shared/systems.js
 const CUSTOM = '__custom__';
 const FONTS = ['Palatino Linotype', 'Georgia', 'Garamond', 'Book Antiqua', 'Cambria', 'Constantia', 'Times New Roman',
   'Segoe UI', 'Trebuchet MS', 'Verdana', 'Tahoma', 'Candara', 'Franklin Gothic Medium', 'Impact', 'Consolas', 'Courier New'];
@@ -101,11 +96,16 @@ $('#back').onclick = () => (location.href = EDIT_ID ? `../campaigns/index.html?i
 /* ---------------- Aba 1 ---------------- */
 $('#system').innerHTML =
   '<option value="">Escolha um sistema…</option>' +
-  SYSTEMS.map(([g, list]) => `<optgroup label="${g}">${list.map((s) => `<option>${s}</option>`).join('')}</optgroup>`).join('') +
-  `<option value="${CUSTOM}">Sistema próprio</option>`;
+  // sistemas sem suporte completo: alerta vermelho na própria lista
+  SYSTEMS.map(([g, list]) => `<optgroup label="${g}">${list.map((s) => (window.HidroSystems.completo(s) ? `<option value="${s}" class="sys-ok">✓ ${s}</option>` : `<option value="${s}" class="sys-partial" title="Sem suporte completo ainda">⚠ ${s} — suporte parcial</option>`)).join('')}</optgroup>`).join('') +
+  `<option value="${CUSTOM}" class="sys-ok">✓ Sistema próprio</option>`;
+// só D&D 5e e o sistema próprio têm suporte completo (ficha padrão, listas e APIs); nos outros, um aviso
+const fullSupport = (v) => !v || v === CUSTOM || window.HidroSystems.completo(v);
+function systemWarn() { const ok = fullSupport($('#system').value); $('#system-warn').hidden = ok; $('#system').classList.toggle('sys-bad', !ok); }
 $('#system').onchange = () => {
   const custom = $('#system').value === CUSTOM;
   $('#custom-wrap').hidden = !custom;
+  systemWarn();
   if (custom) $('#system-custom').focus();
 };
 
@@ -452,6 +452,7 @@ async function loadForEdit(id) {
   const known = SYSTEMS.some(([, list]) => list.includes(d.system));
   $('#system').value = known ? d.system : d.system ? CUSTOM : '';
   $('#custom-wrap').hidden = $('#system').value !== CUSTOM;
+  systemWarn();
   $('#system-custom').value = known ? '' : d.system;
 
   state.blocks = d.blocks.length ? d.blocks.map((b) => ({ ...b })) : [{ type: 'text', text: '' }];

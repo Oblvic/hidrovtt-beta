@@ -42,6 +42,11 @@ if (location.protocol === 'file:') {
     // fichas, NPCs, itens, habilidades, modelo da ficha e jogadores cadastrados
     comp: { save: call('comp:save'), remove: call('comp:delete'), saveSheet: call('sheet:save'), players: call('players:list'), addPlayer: call('players:add'), removePlayer: call('players:remove') },
     assets: { list: call('assets:list'), add: call('assets:add'), remove: call('assets:delete') },
+    // lista Padrão das listas: baixar da Open5e, carregar a pasta do dnd-data, remover uma fonte, acompanhar o progresso
+    catalog: {
+      sync: call('catalog:sync'), importFolder: call('catalog:importFolder'), remove: call('catalog:remove'), base: call('catalog:base'),
+      onProgress: (fn) => { const h = (_e, p) => fn(p); ipcRenderer.on('catalog:progress', h); return () => ipcRenderer.removeListener('catalog:progress', h); },
+    },
     config: { get: call('config:get'), set: call('config:set') },
     info: call('app:info'),
     copy: call('clipboard:write'),
